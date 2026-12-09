@@ -14,6 +14,7 @@
 * Add `Exec.extra_args/2` and `ExecResume.extra_args/2`, and an `:extra_args` keyword option, to append raw argv elements after the generated options and before the prompt (Rust parity).
 * Add a `resume:` option (a thread id or `:last`) to `CodexWrapper.exec/2`, `exec_json/2` and `stream/2`, which runs `codex exec resume`; a resumed stream yields the same events and `StreamError` as a new one.
 * Add session lookups to `CodexWrapper.History`: a `cwd:` filter on `list_sessions/2` (Rust parity with `SessionQuery::cwd`), `latest_session/3` for the newest session started in a directory, and `resolve_session/2` for a full thread id or a unique prefix (`{:error, {:ambiguous, ids}}` when it matches more than one).
+* Add `CodexWrapper.History.Entry.record/1`, which types a rollout entry as a prompt, message, tool call or result, turn start, context, completion or abort, or session metadata (Rust parity with `SessionRecord`), and `CodexWrapper.History.lines/2` with `CodexWrapper.History.Line`, which reads a rollout one line at a time as written, from an offset or `{:before_end, bytes}`, with `:max_line_bytes`, plain or `.jsonl.zst` (Rust parity with `Lines`). Add `CodexWrapper.History.compressed?/1`.
 
 ### Bug Fixes
 

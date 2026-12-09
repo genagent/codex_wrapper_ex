@@ -116,6 +116,10 @@ defmodule CodexWrapper.History do
   `type: nil` and the whole decoded line as `payload`. Malformed lines are
   skipped.
 
+  `CodexWrapper.History.Entry.record/1` says what an entry means: a
+  prompt, a message, a tool call or its result, the start, context and end
+  of a turn, or the session's metadata.
+
   ## Large and compressed files
 
   Rollouts can be hundreds of megabytes. `read_session/2` returns entries
@@ -140,6 +144,12 @@ defmodule CodexWrapper.History do
       path
       |> CodexWrapper.History.follow(from: :start, idle_timeout: 5_000)
       |> Enum.each(&IO.inspect/1)
+
+  ## Line by line
+
+  `lines/2` gives each line as written, with its offset, also lines that
+  are not JSON, and can cut long ones with `:max_line_bytes`, so a tool can
+  look at the end of a large rollout without reading all of it.
 
   ## Usage
 
@@ -508,6 +518,88 @@ defmodule CodexWrapper.History do
   """
   @spec follow(Path.t(), keyword()) :: Enumerable.t()
   def follow(path, opts \\ []), do: Follow.follow(path, opts)
+
+  @typedoc "Where `lines/2` starts."
+  @type lines_from :: non_neg_integer() | {:before_end, non_neg_integer()}
+
+  @type lines_opt :: {:from, lines_from()} | {:max_line_bytes, pos_integer() | :infinity}
+
+  @doc """
+  A lazy stream of a rollout's lines, one `CodexWrapper.History.Line` at a
+  time, holding only that line in memory.
+
+  Unlike `read_chunk/3` this gives every line as written, also a blank one
+  or one that is not JSON, and does not check that the log is the one an
+  offset came from. `CodexWrapper.History.Line.entry/1` parses a line, and
+  `CodexWrapper.History.Entry.record/1` types the entry.
+
+  The stream ends at the end of the log. A last line codex has not
+  finished writing is not given; to continue later, call `lines/2` again
+  from the last line's `CodexWrapper.History.Line.next_offset/1`. Each
+  enumeration reopens the file.
+
+  `path` may name the plain or the `.zst` file; whichever exists is read.
+  Offsets are counted without compression. A compressed log is
+  decompressed as it is read, from its start, and its last line is
+  complete without a line end, since nothing more is written to it;
+  `compressed?/1` tells when there is no need to read on. With
+  `{:before_end, bytes}`, that part of a compressed log is held in memory.
+
+  ## Options
+
+    * `:from` - a byte offset (default `0`), or `{:before_end, bytes}` for
+      `bytes` before the end of the log, or the start of a shorter one.
+      From a place inside a line, reading starts at the next one.
+    * `:max_line_bytes` - cut lines after this many bytes. The rest of such
+      a line is passed over and never held in memory. A cut line has no
+      line end, and is given without waiting for one. Default `:infinity`.
+
+  Enumeration raises `File.Error` when the log cannot be read, also with
+  reason `:eof` when it is shorter than an offset given in `:from`,
+  `ArgumentError` for a compressed log when `:zstd` is unavailable (OTP
+  27), and the error `:zstd` raises for a corrupt one.
+
+      path
+      |> CodexWrapper.History.lines(from: {:before_end, 65_536})
+      |> Stream.map(&CodexWrapper.History.Line.entry/1)
+      |> Enum.flat_map(fn
+        {:ok, entry} -> List.wrap(CodexWrapper.History.Entry.record(entry))
+        :error -> []
+      end)
+  """
+  @spec lines(Path.t(), [lines_opt()]) :: Enumerable.t()
+  def lines(path, opts \\ []) when is_binary(path) and is_list(opts) do
+    from = lines_from(Keyword.get(opts, :from, 0))
+    max = max_line_bytes(Keyword.get(opts, :max_line_bytes, :infinity))
+    Log.line_stream(path, from, max)
+  end
+
+  defp lines_from(offset) when is_integer(offset) and offset >= 0, do: {:offset, offset}
+
+  defp lines_from({:before_end, bytes} = from) when is_integer(bytes) and bytes >= 0, do: from
+
+  defp lines_from(other),
+    do:
+      raise(
+        ArgumentError,
+        ":from must be a byte offset or {:before_end, bytes}, got: #{inspect(other)}"
+      )
+
+  defp max_line_bytes(max) when (is_integer(max) and max > 0) or max == :infinity, do: max
+
+  defp max_line_bytes(other),
+    do: raise(ArgumentError, ":max_line_bytes must be a positive integer, got: #{inspect(other)}")
+
+  @doc """
+  Whether codex has compressed this rollout: only its `.jsonl.zst` file
+  exists. Codex restores the plain file before it writes more, so there is
+  nothing new to read until then. `path` may name either file.
+
+  Returns `{:error, {:read, reason}}` when neither can be opened. Needs no
+  `:zstd`.
+  """
+  @spec compressed?(Path.t()) :: {:ok, boolean()} | {:error, {:read, term()}}
+  def compressed?(path) when is_binary(path), do: Log.compressed_path?(path)
 
   # --- Reading ---
 
