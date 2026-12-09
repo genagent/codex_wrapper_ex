@@ -19,6 +19,7 @@
 ### Bug Fixes
 
 * Port startup failures now return `{:error, {:spawn, reason}}` instead of raising. Streaming consumers receive a `CodexWrapper.StreamError` item.
+* `CodexWrapper.History` takes the thread id from a reverted thread's rollout name (`rollout-<timestamp>-<thread id>_<rollout id>.jsonl`), as the Rust crate does: `SessionSummary.id` is the thread id and the new `SessionSummary.rollout_id` holds the rest (`nil` for an ordinary name). Each rollout of a thread is listed; `find_session/2`, `resolve_session/2` and `read_session/2` take an active file first, then the newest.
 
 ## [0.11.0](https://github.com/genagent/codex_wrapper_ex/compare/v0.10.0...v0.11.0) (2026-12-09)
 
