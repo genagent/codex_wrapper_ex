@@ -147,6 +147,44 @@ defmodule CodexWrapper.HistoryFollowTest do
   end
 
   describe "read_chunk/3" do
+    test "counts physical bytes across mixed line endings and skipped lines", %{path: path} do
+      [first, second, third | _] = @modern
+      prefix = first <> "\r\ninvalid\r\n\n"
+      pair = prefix <> second <> "\n"
+      contents = pair <> third <> "\r\n"
+      File.write!(path, contents)
+
+      {all, last} = chunk(path, %Position{})
+      assert Enum.map(all, &elem(&1, 0)) == [0, byte_size(prefix), byte_size(pair)]
+      assert last.offset == byte_size(contents)
+      assert chunk(path, last) == {[], last}
+
+      assert elem(chunk(path, %Position{}, byte_size(pair) - 1), 0) == Enum.take(all, 1)
+      {two, next} = chunk(path, %Position{}, byte_size(pair))
+      assert two == Enum.take(all, 2)
+      assert next.offset == byte_size(pair)
+      assert chunk(path, next) == {Enum.drop(all, 2), last}
+
+      for offset <- [1, byte_size(first), byte_size(first) + 1] do
+        {:ok, inside} = Position.at_offset(path, offset)
+        assert chunk(path, inside) == {tl(all), last}
+      end
+    end
+
+    test "a split CRLF stays pending until the newline arrives", %{path: path} do
+      [first, second | _] = @modern
+      File.write!(path, [first, "\r\n", second, "\r"])
+      {[entry], saved} = follow(path, %Position{})
+      assert entry.type == "session_meta"
+      assert saved.offset == byte_size(first) + 2
+      assert follow(path, saved) == {[], saved}
+
+      File.write!(path, "\n", [:append])
+      assert {[%{type: "turn_context"}], last} = follow(path, saved)
+      assert last.offset == File.stat!(path).size
+      assert follow(path, last) == {[], last}
+    end
+
     test "a limited read returns at least one entry", %{path: path} do
       # A line that will not parse is not an entry.
       write(path, ["not json" | @modern])
@@ -186,6 +224,17 @@ defmodule CodexWrapper.HistoryFollowTest do
     end
 
     describe "compressed logs" do
+      test "CRLF positions and records agree before and after compression", %{path: path} do
+        File.write!(path, Enum.map(@modern, &[&1, "\r\n"]))
+        {all, last} = chunk(path, %Position{})
+        {[_], saved} = chunk(path, %Position{}, 1)
+        compress(path)
+
+        assert chunk(path, %Position{}) == {all, last}
+        assert chunk(path, saved) == {tl(all), last}
+        assert chunk(path, last) == {[], last}
+      end
+
       test "have the same places and no limit", %{path: path} do
         write(path, @modern)
         all = modern_entries()
