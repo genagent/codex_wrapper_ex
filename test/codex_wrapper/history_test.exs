@@ -350,6 +350,153 @@ defmodule CodexWrapper.HistoryTest do
     end
   end
 
+  describe "reverted rollouts" do
+    # Name format from codex-rs/rollout/src/rollout_file_name.rs (rust-v0.167.0):
+    # a reverted thread's rollout carries `_<rollout id>` after the thread id.
+    @thread "aaaaaaaa-1111-2222-3333-444444444444"
+    @rollout "bbbbbbbb-5555-6666-7777-888888888888"
+    @rollout2 "cccccccc-5555-6666-7777-888888888888"
+
+    defp reverted(dir, day, rollout, contents) do
+      active(dir, day, "#{@thread}_#{rollout}", contents)
+    end
+
+    test "the id is the thread id and the rollout id is kept", %{tmp_dir: dir} do
+      path = reverted(dir, "01", @rollout, meta_rollout(@thread, "/repo"))
+
+      assert {:ok, [%SessionSummary{id: @thread, rollout_id: @rollout, path: ^path} = summary]} =
+               History.list_sessions(History.at(dir))
+
+      assert summary.started_at == ~N[2026-11-01 09:00:00]
+    end
+
+    test "a compressed name is parsed the same; a plain twin is preferred", %{tmp_dir: dir} do
+      # Listing reads names only, so the contents need not be zstd.
+      name = "rollout-2026-11-01T09-00-00-#{@thread}_#{@rollout}.jsonl"
+      zst = write(dir, "sessions/2026/11/01/#{name}.zst", "not zstd")
+      history = History.at(dir)
+
+      assert {:ok, [%SessionSummary{id: @thread, rollout_id: @rollout, path: ^zst}]} =
+               History.list_sessions(history)
+
+      plain = write(dir, "sessions/2026/11/01/#{name}", rollout(@thread))
+
+      assert {:ok, [%SessionSummary{path: ^plain, compressed?: false}]} =
+               History.list_sessions(history)
+
+      assert {:ok, %SessionSummary{path: ^plain}} = History.find_session(history, @thread)
+    end
+
+    test "an ordinary name has no rollout id", %{tmp_dir: dir} do
+      active(dir, "01", @id_a, rollout(@id_a))
+
+      assert {:ok, [%SessionSummary{id: @id_a, rollout_id: nil}]} =
+               History.list_sessions(History.at(dir))
+    end
+
+    test "every rollout of a thread is listed, newest first", %{tmp_dir: dir} do
+      plain = active(dir, "01", @thread, meta_rollout(@thread, "/repo"))
+      first = reverted(dir, "02", @rollout, meta_rollout(@thread, "/repo"))
+      second = reverted(dir, "03", @rollout2, meta_rollout(@thread, "/other"))
+      history = History.at(dir)
+
+      assert {:ok, sessions} = History.list_sessions(history)
+      assert Enum.map(sessions, & &1.path) == [second, first, plain]
+      assert Enum.map(sessions, & &1.rollout_id) == [@rollout2, @rollout, nil]
+
+      assert {:ok, sessions} = History.list_sessions(history, cwd: "/repo")
+      assert Enum.map(sessions, & &1.path) == [first, plain]
+    end
+
+    test "lookups by thread id take the newest rollout", %{tmp_dir: dir} do
+      active(dir, "01", @thread, meta_rollout(@thread, "/repo"))
+      newest = reverted(dir, "02", @rollout, meta_rollout(@thread, "/repo"))
+      history = History.at(dir)
+
+      assert {:ok, %SessionSummary{path: ^newest, rollout_id: @rollout}} =
+               History.find_session(history, @thread)
+
+      assert {:ok, %SessionSummary{path: ^newest}} = History.resolve_session(history, @thread)
+      assert {:ok, %SessionSummary{path: ^newest}} = History.resolve_session(history, "aaaa")
+
+      assert {:ok, %SessionLog{id: @thread, path: ^newest}} =
+               History.read_session(history, @thread)
+
+      assert {:ok, %SessionSummary{path: ^newest}} = History.latest_session(history, "/repo")
+    end
+
+    test "the newest rollout wins whichever name it has", %{tmp_dir: dir} do
+      reverted(dir, "01", @rollout, meta_rollout(@thread, "/repo"))
+      newest = active(dir, "02", @thread, meta_rollout(@thread, "/repo"))
+      history = History.at(dir)
+
+      assert {:ok, %SessionSummary{path: ^newest, rollout_id: nil}} =
+               History.find_session(history, @thread)
+
+      assert {:ok, %SessionSummary{path: ^newest}} = History.resolve_session(history, "aaaa")
+      assert {:ok, %SessionSummary{path: ^newest}} = History.latest_session(history, "/repo")
+    end
+
+    test "with the same timestamp, the reverted rollout wins", %{tmp_dir: dir} do
+      plain = active(dir, "01", @thread, meta_rollout(@thread, "/repo"))
+      revert = reverted(dir, "01", @rollout, meta_rollout(@thread, "/repo"))
+      history = History.at(dir)
+
+      assert {:ok, %SessionSummary{path: ^revert}} = History.find_session(history, @thread)
+      assert {:ok, %SessionSummary{path: ^revert}} = History.latest_session(history, "/repo")
+
+      assert {:ok, [%{path: ^plain}, %{path: ^revert}]} =
+               History.list_sessions(history, sort: :recency_asc)
+    end
+
+    test "an active rollout wins over a newer archived one", %{tmp_dir: dir} do
+      plain = active(dir, "01", @thread, meta_rollout(@thread, "/repo"))
+
+      write(
+        dir,
+        "archived_sessions/rollout-2026-12-01T09-00-00-#{@thread}_#{@rollout}.jsonl",
+        meta_rollout(@thread, "/repo")
+      )
+
+      history = History.at(dir)
+
+      assert {:ok, %SessionSummary{path: ^plain, archived?: false}} =
+               History.find_session(history, @thread)
+
+      assert {:ok, %SessionSummary{path: ^plain}} = History.resolve_session(history, "aaaa")
+    end
+
+    test "a thread's rollouts are one match, not an ambiguous prefix", %{tmp_dir: dir} do
+      active(dir, "01", @thread, rollout(@thread))
+      reverted(dir, "02", @rollout, rollout(@thread))
+      active(dir, "03", "aaaaaaaa-9999-2222-3333-444444444444", rollout("other"))
+      history = History.at(dir)
+
+      assert {:ok, %SessionSummary{id: @thread, rollout_id: @rollout}} =
+               History.resolve_session(history, "aaaaaaaa-1")
+
+      assert {:error, {:ambiguous, [@thread, "aaaaaaaa-9999-2222-3333-444444444444"]}} =
+               History.resolve_session(history, "aaaaaaaa")
+    end
+
+    test "the rollout id is not a session id", %{tmp_dir: dir} do
+      reverted(dir, "01", @rollout, rollout(@thread))
+      history = History.at(dir)
+
+      for ref <- [@rollout, "bbbb", "#{@thread}_#{@rollout}"] do
+        assert {:error, :not_found} = History.find_session(history, ref)
+        assert {:error, :not_found} = History.resolve_session(history, ref)
+      end
+    end
+
+    test "a name with an empty thread or rollout id is not a rollout", %{tmp_dir: dir} do
+      active(dir, "01", "_#{@rollout}", rollout(@thread))
+      active(dir, "02", "#{@thread}_", rollout(@thread))
+
+      assert {:ok, []} = History.list_sessions(History.at(dir))
+    end
+  end
+
   if Code.ensure_loaded?(:zstd) do
     # :zstd exists on OTP 28 and later; resolved at run time for OTP 27 builds.
     defp compress(contents),

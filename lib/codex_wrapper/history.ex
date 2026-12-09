@@ -8,13 +8,28 @@ defmodule CodexWrapper.History.SessionSummary do
   `started_at` is the timestamp codex puts in the file name
   (`rollout-<YYYY-MM-DDTHH-MM-SS>-<id>`), in local time with no zone, so it
   is a `NaiveDateTime`.
+
+  `id` is the thread id, the one `codex resume` takes. A reverted thread's
+  rollout is named `rollout-<timestamp>-<thread id>_<rollout id>`; `id` is
+  then the thread id and `rollout_id` the part after the `_`. It is `nil`
+  for an ordinary name.
   """
 
   @enforce_keys [:id, :path, :archived?, :compressed?, :size_bytes]
-  defstruct [:id, :path, :started_at, :archived?, :compressed?, :size_bytes, :modified_at]
+  defstruct [
+    :id,
+    :rollout_id,
+    :path,
+    :started_at,
+    :archived?,
+    :compressed?,
+    :size_bytes,
+    :modified_at
+  ]
 
   @type t :: %__MODULE__{
           id: String.t(),
+          rollout_id: String.t() | nil,
           path: String.t(),
           started_at: NaiveDateTime.t() | nil,
           archived?: boolean(),
@@ -62,6 +77,11 @@ defmodule CodexWrapper.History do
   `find_session/2` and `read_session/2` resolve the id when they are
   called.
 
+  A reverted thread gets a new rollout named
+  `rollout-<timestamp>-<thread id>_<rollout id>.jsonl`. Its summary's `id`
+  is the thread id and `rollout_id` the rest, so one thread can have more
+  than one rollout file. See "One thread, several rollouts" below.
+
   ## Lookups
 
     * `list_sessions/2` with `cwd: dir` keeps sessions whose `session_meta`
@@ -69,6 +89,17 @@ defmodule CodexWrapper.History do
     * `latest_session/3` is the newest session started in a directory.
     * `resolve_session/2` takes a full thread id or a unique prefix of one,
       such as the short id a user copies from a listing.
+
+  ## One thread, several rollouts
+
+  `list_sessions/2` lists every rollout file, so a reverted thread can
+  appear more than once with the same `id` and different `rollout_id`s, as
+  the Rust crate's `list` does. Lookups by id (`find_session/2`,
+  `resolve_session/2`, `read_session/2`) return one file: an active one
+  before an archived one, then the first in `list_sessions/2`'s default
+  order, newest `started_at` first. When two rollouts of a thread have the
+  same timestamp, the reverted one (with a `rollout_id`) comes first; that
+  is also where the Rust crate's newest-first order puts it.
 
   This module only reads. Archive, unarchive and delete go through the CLI
   with `CodexWrapper.Commands.Archive`. It covers rollout files only, not
@@ -155,7 +186,9 @@ defmodule CodexWrapper.History do
 
   @chunk_bytes 65_536
   @meta_scan 8
-  @name ~r/^rollout-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2})-(.+)\.jsonl(\.zst)?$/
+  # `rollout-<timestamp>-<thread id>[_<rollout id>].jsonl[.zst]`. Codex names
+  # a reverted thread's rollout with the `_<rollout id>` part.
+  @name ~r/^rollout-(?<stamp>\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2})-(?<id>[^_]+)(?:_(?<rollout>.+))?\.jsonl(?<zst>\.zst)?$/
 
   @doc """
   The history under `$CODEX_HOME`, or `~/.codex` when it is unset or empty.
@@ -196,12 +229,13 @@ defmodule CodexWrapper.History do
       after or before this `NaiveDateTime`.
     * `:limit` - keep at most this many, after sorting.
     * `:sort` - `:recency_desc` (default) or `:recency_asc`, by
-      `started_at`, then id.
+      `started_at`, then id, then rollout id.
     * `:cwd` - keep sessions whose metadata records this working
       directory. See "Working directory" below.
 
   A session present as both `.jsonl` and `.jsonl.zst` is listed once,
-  preferring the plain file.
+  preferring the plain file. Each rollout of a reverted thread is listed;
+  see "One thread, several rollouts" in the module docs.
 
   ## Working directory
 
@@ -270,16 +304,21 @@ defmodule CodexWrapper.History do
   @doc """
   Find the rollout file for a session id, active or archived.
 
+  `id` is a thread id. When the thread has more than one rollout, an active
+  file wins over an archived one, then the newest; see "One thread, several
+  rollouts" in the module docs.
+
   Returns `{:error, :not_found}` when no file matches.
   """
   @spec find_session(t(), String.t()) :: {:ok, SessionSummary.t()} | {:error, :not_found}
   def find_session(%__MODULE__{} = history, id) when is_binary(id) do
     if valid_id?(id) do
       history
-      |> rollout_paths(:all, "rollout-*-#{id}.jsonl*")
+      |> rollout_paths(:all, ["rollout-*-#{id}.jsonl*", "rollout-*-#{id}_*.jsonl*"])
       |> Enum.flat_map(&summary/1)
       |> Enum.filter(&(&1.id == id))
       |> dedupe()
+      |> preferred()
       |> case do
         [] -> {:error, :not_found}
         [summary | _] -> {:ok, summary}
@@ -295,7 +334,9 @@ defmodule CodexWrapper.History do
   Searches active and archived rollouts. An exact id match wins, even when
   the same string is also a prefix of other ids. Otherwise the prefix must
   match exactly one id. Matching is case-sensitive, and an empty reference
-  or one with glob characters or a path separator matches nothing.
+  or one with glob characters or a path separator matches nothing. Only
+  thread ids are matched, not the rollout id of a reverted thread; the
+  rollouts of one thread are one match, chosen as `find_session/2` chooses.
 
   Returns `{:ok, summary}` as `find_session/2` would for the matched id,
   `{:error, {:ambiguous, ids}}` with the matching ids sorted when the
@@ -309,10 +350,11 @@ defmodule CodexWrapper.History do
       # match inside the timestamp, so the parsed id is checked as well.
       matches =
         history
-        |> rollout_paths(:all, "rollout-*-#{ref}*.jsonl*")
+        |> rollout_paths(:all, ["rollout-*-#{ref}*.jsonl*"])
         |> Enum.flat_map(&summary/1)
         |> Enum.filter(&String.starts_with?(&1.id, ref))
         |> dedupe()
+        |> preferred()
 
       case Enum.find(matches, &(&1.id == ref)) do
         nil -> resolve_prefix(matches)
@@ -326,7 +368,7 @@ defmodule CodexWrapper.History do
   defp resolve_prefix([]), do: {:error, :not_found}
 
   defp resolve_prefix([first | _] = matches) do
-    case matches |> Enum.map(& &1.id) |> Enum.uniq() do
+    case matches |> Enum.map(& &1.id) |> Enum.uniq() |> Enum.sort() do
       [_id] -> {:ok, first}
       ids -> {:error, {:ambiguous, ids}}
     end
@@ -587,24 +629,28 @@ defmodule CodexWrapper.History do
 
   # --- Listing ---
 
-  defp rollout_paths(history, archived, pattern \\ "rollout-*.jsonl*") do
-    active = Path.join([history.root, "sessions", "*", "*", "*", pattern])
-    archive = Path.join([history.root, "archived_sessions", pattern])
+  defp rollout_paths(history, archived, patterns \\ ["rollout-*.jsonl*"]) do
+    active = Path.join([history.root, "sessions", "*", "*", "*"])
+    archive = Path.join(history.root, "archived_sessions")
 
-    case archived do
-      false -> Path.wildcard(active)
-      true -> Path.wildcard(archive)
-      :all -> Path.wildcard(active) ++ Path.wildcard(archive)
-    end
+    dirs =
+      case archived do
+        false -> [active]
+        true -> [archive]
+        :all -> [active, archive]
+      end
+
+    for dir <- dirs, pattern <- patterns, path <- Path.wildcard(Path.join(dir, pattern)), do: path
   end
 
   defp summary(path) do
-    with {:ok, stamp, id, zst} <- parse_name(Path.basename(path)),
+    with {:ok, stamp, id, rollout_id, zst} <- parse_name(Path.basename(path)),
          {:ok, %File.Stat{type: :regular, size: size, mtime: mtime}} <-
            File.stat(path, time: :posix) do
       [
         %SessionSummary{
           id: id,
+          rollout_id: rollout_id,
           path: path,
           started_at: started_at(stamp),
           archived?: Path.basename(Path.dirname(path)) == "archived_sessions",
@@ -619,10 +665,12 @@ defmodule CodexWrapper.History do
   end
 
   defp parse_name(name) do
-    case Regex.run(@name, name) do
-      [_, stamp, id] -> {:ok, stamp, id, ""}
-      [_, stamp, id, zst] -> {:ok, stamp, id, zst}
-      nil -> :error
+    case Regex.named_captures(@name, name) do
+      %{"stamp" => stamp, "id" => id, "rollout" => rollout, "zst" => zst} ->
+        {:ok, stamp, id, if(rollout == "", do: nil, else: rollout), zst}
+
+      nil ->
+        :error
     end
   end
 
@@ -636,11 +684,20 @@ defmodule CodexWrapper.History do
     end
   end
 
-  # One entry per id and location: a plain file sorts before its .zst twin.
+  # One entry per rollout and location: a plain file sorts before its .zst
+  # twin. A reverted thread's rollouts differ in `rollout_id`, so each stays.
   defp dedupe(summaries) do
     summaries
-    |> Enum.sort_by(&{&1.id, &1.archived?, &1.compressed?})
-    |> Enum.uniq_by(&{&1.id, &1.archived?})
+    |> Enum.sort_by(&{&1.id, &1.rollout_id || "", &1.archived?, &1.compressed?})
+    |> Enum.uniq_by(&{&1.id, &1.rollout_id, &1.archived?})
+  end
+
+  # The order lookups choose in: active before archived, then newest first
+  # as list_sessions/2 sorts (a stable sort keeps that within each group).
+  defp preferred(summaries) do
+    summaries
+    |> sort(:recency_desc)
+    |> Enum.sort_by(& &1.archived?)
   end
 
   defp filter_time(summaries, nil, _keep?), do: summaries
@@ -661,10 +718,14 @@ defmodule CodexWrapper.History do
     do:
       raise(ArgumentError, ":sort must be :recency_desc or :recency_asc, got: #{inspect(other)}")
 
-  defp sort_key(%SessionSummary{started_at: nil, id: id}), do: {0, "", id}
+  # A reverted rollout (with a rollout id) sorts after the plain one of the
+  # same thread and time, so newest first puts it first, as the Rust crate's
+  # path order does.
+  defp sort_key(%SessionSummary{started_at: nil, id: id, rollout_id: rollout_id}),
+    do: {0, "", id, rollout_id || ""}
 
-  defp sort_key(%SessionSummary{started_at: time, id: id}),
-    do: {1, NaiveDateTime.to_iso8601(time), id}
+  defp sort_key(%SessionSummary{started_at: time, id: id, rollout_id: rollout_id}),
+    do: {1, NaiveDateTime.to_iso8601(time), id, rollout_id || ""}
 
   defp filter_cwd(summaries, nil), do: summaries
 
