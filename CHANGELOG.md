@@ -10,6 +10,7 @@
 ### Features
 
 * Add `CodexWrapper.ChildEnv.release_scrub/1` and `normalize/3` for building child environments from a supplied parent environment.
+* Add session lookups to `CodexWrapper.History`: a `cwd:` filter on `list_sessions/2` (Rust parity with `SessionQuery::cwd`), `latest_session/3` for the newest session started in a directory, and `resolve_session/2` for a full thread id or a unique prefix (`{:error, {:ambiguous, ids}}` when it matches more than one).
 
 ### Bug Fixes
 
