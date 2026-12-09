@@ -52,6 +52,7 @@ defmodule Mix.Tasks.Codex.Contract do
 
   @enum_config_keys ~w(approval_policy web_search sandbox_mode model_reasoning_summary model_verbosity approvals_reviewer)
   @sentinel "__codex_wrapper_contract_probe__"
+  @token_env "CODEX_CONTRACT_TOKEN"
 
   # First codex-cli version each flag is known in, for flags newer than the
   # oldest pinned CLI (0.149.0). Checked against cached release binaries,
@@ -118,7 +119,24 @@ defmodule Mix.Tasks.Codex.Contract do
   # Each entry: {label, argv the builder produces}. Built maximally so
   # every option this wrapper can emit shows up in the arg list. Options
   # codex rejects together get a second entry for the same subcommand.
+  # The builders accept only allowlisted token variable names, so list the
+  # probe's name while the commands are built.
   defp specs do
+    key = :remote_auth_token_envs
+    previous = Application.fetch_env(:codex_wrapper, key)
+    Application.put_env(:codex_wrapper, key, [@token_env])
+
+    try do
+      build_specs()
+    after
+      case previous do
+        {:ok, value} -> Application.put_env(:codex_wrapper, key, value)
+        :error -> Application.delete_env(:codex_wrapper, key)
+      end
+    end
+  end
+
+  defp build_specs do
     [
       {"exec", Exec.args(maximal_exec())},
       {"exec", Exec.args(maximal_exec_exclusive())},
@@ -133,7 +151,7 @@ defmodule Mix.Tasks.Codex.Contract do
   defp maximal_queue do
     Queue.new("thread", "message",
       remote: "ws://127.0.0.1:9",
-      remote_auth_token_env: "TOKEN",
+      remote_auth_token_env: @token_env,
       profile: "contract",
       cd: "/tmp",
       resume: true,
@@ -187,7 +205,7 @@ defmodule Mix.Tasks.Codex.Contract do
     |> Exec.thread_source("contract")
     |> Exec.cyber_access_program(:standard)
     |> Exec.remote("ws://127.0.0.1:9")
-    |> Exec.remote_auth_token_env("TOKEN")
+    |> Exec.remote_auth_token_env(@token_env)
     |> Exec.trust()
     |> Exec.reasoning_effort("high")
     |> Exec.reasoning_summary(:concise)
@@ -237,7 +255,7 @@ defmodule Mix.Tasks.Codex.Contract do
     |> ExecResume.thread_source("contract")
     |> ExecResume.cyber_access_program(:standard)
     |> ExecResume.remote("ws://127.0.0.1:9")
-    |> ExecResume.remote_auth_token_env("TOKEN")
+    |> ExecResume.remote_auth_token_env(@token_env)
     |> ExecResume.trust()
     |> ExecResume.reasoning_effort("high")
     |> ExecResume.reasoning_summary(:concise)
@@ -276,7 +294,7 @@ defmodule Mix.Tasks.Codex.Contract do
     |> ExecFork.thread_source("contract")
     |> ExecFork.cyber_access_program(:standard)
     |> ExecFork.remote("ws://127.0.0.1:9")
-    |> ExecFork.remote_auth_token_env("TOKEN")
+    |> ExecFork.remote_auth_token_env(@token_env)
     |> ExecFork.trust()
     |> ExecFork.reasoning_effort("high")
     |> ExecFork.reasoning_summary(:concise)
@@ -324,7 +342,7 @@ defmodule Mix.Tasks.Codex.Contract do
     |> Review.search()
     |> Review.thread_source("contract")
     |> Review.remote("ws://127.0.0.1:9")
-    |> Review.remote_auth_token_env("TOKEN")
+    |> Review.remote_auth_token_env(@token_env)
     |> Review.trust()
     |> Review.reasoning_effort("high")
     |> Review.reasoning_summary(:concise)

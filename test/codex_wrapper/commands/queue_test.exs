@@ -1,10 +1,23 @@
 defmodule CodexWrapper.Commands.QueueTest do
-  use ExUnit.Case, async: true
+  # Sets the application's token env allowlist, so it cannot run async.
+  use ExUnit.Case, async: false
 
   alias CodexWrapper.Commands.Queue
   alias CodexWrapper.Config
 
   @moduletag :tmp_dir
+
+  setup do
+    previous = Application.fetch_env(:codex_wrapper, :remote_auth_token_envs)
+    Application.put_env(:codex_wrapper, :remote_auth_token_envs, ["TOKEN"])
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:codex_wrapper, :remote_auth_token_envs, value)
+        :error -> Application.delete_env(:codex_wrapper, :remote_auth_token_envs)
+      end
+    end)
+  end
 
   test "args/1 sends thread and message as --flag=value" do
     assert Queue.args(Queue.new("thread-A", "-also lint")) ==
@@ -61,9 +74,9 @@ defmodule CodexWrapper.Commands.QueueTest do
     assert Queue.args(command) == ["queue", "--thread=t", "--message=m"]
   end
 
-  test "a bad token env name is rejected without echoing it" do
+  test "a token env name off the allowlist is rejected without echoing it" do
     error =
-      assert_raise ArgumentError, ~r/environment variable name/, fn ->
+      assert_raise ArgumentError, ~r/remote_auth_token_envs/, fn ->
         Queue.new("t", "m", remote_auth_token_env: "sk-secret.value")
       end
 

@@ -380,7 +380,7 @@ defmodule CodexWrapper.ExecResume do
   """
   @spec remote_auth_token_env(t(), String.t()) :: t()
   def remote_auth_token_env(%__MODULE__{} = e, name) do
-    :ok = Connection.env_name!(name)
+    :ok = Connection.allowed_env!(name)
     put_in(e.exec_level.connection.remote_auth_token_env, name)
   end
 

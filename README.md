@@ -450,8 +450,16 @@ Exec.new("Fix the tests")
 |> Exec.remote_auth_token_env("CODEX_REMOTE_TOKEN")
 ```
 
-`remote_auth_token_env/2` takes the name of an environment variable, never
-the token. `trust/1` is persistent: it trusts the project for future chats
+`remote_auth_token_env/2`, like the `Queue` option of the same name, takes
+the name of an environment variable, never the token. The name goes into
+argv, so it must be listed first; the list is empty by default and any other
+value raises `ArgumentError` without echoing it:
+
+```elixir
+config :codex_wrapper, remote_auth_token_envs: ["CODEX_REMOTE_TOKEN"]
+```
+
+`trust/1` is persistent: it trusts the project for future chats
 too, including MCP commands outside the sandbox, even with `ephemeral/1`.
 
 ## Review builder

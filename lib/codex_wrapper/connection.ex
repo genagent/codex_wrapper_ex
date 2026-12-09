@@ -14,15 +14,21 @@ defmodule CodexWrapper.Connection do
   defstruct [:remote, :remote_auth_token_env, trust: false]
 
   @doc false
-  # Raises unless `name` looks like an environment variable name. The value
-  # may be a token passed by mistake, so it is never echoed.
-  @spec env_name!(term()) :: :ok
-  def env_name!(name) do
-    if is_binary(name) and name =~ ~r/\A[A-Za-z_][A-Za-z0-9_]*\z/ do
+  # Raises unless the application lists `name` under
+  # `:remote_auth_token_envs`. A token can look exactly like a variable name,
+  # so only configuration can tell them apart. The list is empty by default,
+  # and a rejected value is never echoed.
+  @spec allowed_env!(term()) :: :ok
+  def allowed_env!(name) do
+    allowed = List.wrap(Application.get_env(:codex_wrapper, :remote_auth_token_envs, []))
+
+    if is_binary(name) and name in allowed do
       :ok
     else
       raise ArgumentError,
-            ":remote_auth_token_env expects an environment variable name, not a token"
+            ":remote_auth_token_env must be an environment variable name listed in " <>
+              "`config :codex_wrapper, remote_auth_token_envs: [...]` (empty by default). " <>
+              "The rejected value is not shown, in case it is a token"
     end
   end
 

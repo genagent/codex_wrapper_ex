@@ -28,7 +28,9 @@ defmodule CodexWrapper.Commands.Queue do
       `unix://` or `unix://PATH` (`--remote`)
     * `:remote_auth_token_env` - name of the environment variable holding
       the bearer token for a remote websocket (`--remote-auth-token-env`).
-      Pass the variable's name, never the token
+      Pass the variable's name, never the token. The name must be listed in
+      `config :codex_wrapper, remote_auth_token_envs: [...]`, which is empty
+      by default; see `CodexWrapper.Exec.remote_auth_token_env/2`
     * `:profile` - string
     * `:cd` - string; codex lists it as a local server option, for use
       without `:remote`
@@ -134,7 +136,7 @@ defmodule CodexWrapper.Commands.Queue do
             "`codex queue` no longer accepts it"
   end
 
-  defp validate!({:remote_auth_token_env, name}), do: Connection.env_name!(name)
+  defp validate!({:remote_auth_token_env, name}), do: Connection.allowed_env!(name)
 
   defp validate!({key, value}) when is_atom(key) do
     valid? =

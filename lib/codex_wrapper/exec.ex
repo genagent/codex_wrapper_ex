@@ -396,13 +396,20 @@ defmodule CodexWrapper.Exec do
   Name the environment variable that holds the bearer token for a remote
   websocket (`--remote-auth-token-env`).
 
-  Pass the variable's name, never the token: a value that is not a valid
-  name raises `ArgumentError`. Set the variable in the environment or in
-  `Config.env`. Verified in codex-cli 0.174.0.
+  Pass the variable's name, never the token. The name goes into argv, and a
+  token can look just like a name, so only names the application has listed
+  are accepted:
+
+      config :codex_wrapper, remote_auth_token_envs: ["CODEX_REMOTE_TOKEN"]
+
+  The list is empty by default. Any other value raises `ArgumentError`,
+  without echoing it. List only variable names, never token values. Set the
+  variable itself in the environment or in `Config.env`. Verified in
+  codex-cli 0.174.0.
   """
   @spec remote_auth_token_env(t(), String.t()) :: t()
   def remote_auth_token_env(%__MODULE__{} = e, name) do
-    :ok = Connection.env_name!(name)
+    :ok = Connection.allowed_env!(name)
     put_in(e.connection.remote_auth_token_env, name)
   end
 
