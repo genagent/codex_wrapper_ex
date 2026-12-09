@@ -21,30 +21,39 @@ defmodule CodexWrapper.Commands.Queue do
 
   ## Options
 
+    * `:resume` - after queueing, try to resume the thread on the local
+      daemon or the `:remote` server (`--resume`). A failed resume prints a
+      warning and the command still succeeds. Verified in codex-cli 0.174.0
     * `:remote` - app server endpoint: `ws://host:port`, `wss://host:port`,
       `unix://` or `unix://PATH` (`--remote`)
     * `:remote_auth_token_env` - name of the environment variable holding
-      the bearer token for a remote websocket (`--remote-auth-token-env`)
-    * `:model`, `:profile`, `:local_provider`, `:cd` - strings
-    * `:add_dir` - directory, or a list of them
-    * `:sandbox` - `:read_only`, `:workspace_write` or `:danger_full_access`
-    * `:oss`, `:approve_for_me`, `:strict_config`,
-      `:dangerously_bypass_approvals_and_sandbox`,
-      `:dangerously_bypass_hook_trust` - booleans
+      the bearer token for a remote websocket (`--remote-auth-token-env`).
+      Pass the variable's name, never the token
+    * `:profile` - string
+    * `:cd` - string; codex lists it as a local server option, for use
+      without `:remote`
+    * `:strict_config` - boolean
     * `:config` (`-c`), `:enable`, `:disable` - string or list
 
   An unknown option or a value of the wrong type raises `ArgumentError`.
 
-  `codex queue --help` also lists `--image` and `--worktree`, but
-  codex-cli 0.165.0 rejects both at run time ("`codex queue` does not
-  support image attachments", "`--worktree` supports new interactive
-  sessions, `codex fork`, `codex exec`, and `codex exec fork`"), so there
-  are no options for them.
+  ## Removed options
+
+  codex-cli 0.174.0 no longer accepts the flags behind `:model`,
+  `:sandbox`, `:local_provider`, `:add_dir`, `:oss`, `:approve_for_me`,
+  `:dangerously_bypass_approvals_and_sandbox` and
+  `:dangerously_bypass_hook_trust` on `codex queue`. Passing one raises
+  `ArgumentError`; a boolean set to `false` is still accepted and emits
+  nothing. They are not turned into `-c` overrides: codex says queued
+  messages use the thread's model, and a sandbox that is silently not
+  applied would be worse than an error.
+
+  There are no `:image` or `:worktree` options either.
   """
 
   @behaviour CodexWrapper.Command
 
-  alias CodexWrapper.{Command, Config}
+  alias CodexWrapper.{Command, Config, Connection}
 
   @type t :: %__MODULE__{thread: String.t(), message: String.t(), opts: keyword()}
 
@@ -54,23 +63,22 @@ defmodule CodexWrapper.Commands.Queue do
   @strings [
     remote: "--remote",
     remote_auth_token_env: "--remote-auth-token-env",
-    model: "--model",
     profile: "--profile",
-    local_provider: "--local-provider",
     cd: "--cd"
   ]
 
-  @lists [add_dir: "--add-dir", enable: "--enable", disable: "--disable"]
+  @lists [enable: "--enable", disable: "--disable"]
 
-  @flags [
-    oss: "--oss",
-    approve_for_me: "--approve-for-me",
-    strict_config: "--strict-config",
-    dangerously_bypass_approvals_and_sandbox: "--dangerously-bypass-approvals-and-sandbox",
-    dangerously_bypass_hook_trust: "--dangerously-bypass-hook-trust"
+  @flags [resume: "--resume", strict_config: "--strict-config"]
+
+  @removed_values [:model, :sandbox, :local_provider, :add_dir]
+
+  @removed_flags [
+    :oss,
+    :approve_for_me,
+    :dangerously_bypass_approvals_and_sandbox,
+    :dangerously_bypass_hook_trust
   ]
-
-  @sandbox_modes [:read_only, :workspace_write, :danger_full_access]
 
   @doc """
   Queue `message` for `thread`. Returns the trimmed output.
@@ -82,7 +90,7 @@ defmodule CodexWrapper.Commands.Queue do
 
   @doc """
   Build the command, validating its options. Raises `ArgumentError` on an
-  empty thread, a non-string message or an invalid option.
+  empty thread, a non-string message or an invalid or removed option.
   """
   @spec new(String.t(), String.t(), keyword()) :: t()
   def new(thread, message, opts \\ [])
@@ -107,8 +115,8 @@ defmodule CodexWrapper.Commands.Queue do
   def parse_output(stdout, 0), do: {:ok, String.trim(stdout)}
   def parse_output(stdout, exit_code), do: {:error, {:exit, exit_code, stdout}}
 
-  defp option({:sandbox, mode}), do: ["--sandbox=" <> sandbox(mode)]
   defp option({:config, values}), do: Enum.flat_map(List.wrap(values), &["-c", &1])
+  defp option({key, false}) when key in @removed_flags, do: []
 
   defp option({key, value}) do
     cond do
@@ -118,18 +126,15 @@ defmodule CodexWrapper.Commands.Queue do
     end
   end
 
-  defp sandbox(:read_only), do: "read-only"
-  defp sandbox(:workspace_write), do: "workspace-write"
-  defp sandbox(:danger_full_access), do: "danger-full-access"
+  defp validate!({key, false}) when key in @removed_flags, do: :ok
 
-  defp validate!({:sandbox, mode}) when mode in @sandbox_modes, do: :ok
+  defp validate!({key, _value}) when key in @removed_values or key in @removed_flags do
+    raise ArgumentError,
+          "option #{inspect(key)} was removed from Commands.Queue: " <>
+            "`codex queue` no longer accepts it"
+  end
 
-  defp validate!({:sandbox, mode}),
-    do:
-      raise(
-        ArgumentError,
-        "option :sandbox expects one of #{inspect(@sandbox_modes)}, got: #{inspect(mode)}"
-      )
+  defp validate!({:remote_auth_token_env, name}), do: Connection.env_name!(name)
 
   defp validate!({key, value}) when is_atom(key) do
     valid? =

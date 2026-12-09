@@ -54,8 +54,12 @@ defmodule Mix.Tasks.Codex.Contract do
   @sentinel "__codex_wrapper_contract_probe__"
 
   # First codex-cli version each flag is known in, for flags newer than the
-  # oldest pinned CLI (0.149.0). Checked against cached release binaries.
+  # oldest pinned CLI (0.149.0). Checked against cached release binaries,
+  # except the 0.174.0 entries: that is the release they were verified in,
+  # and an earlier one may already have them. A `{command, flag}` key limits
+  # an entry to one top-level command, for a flag others had earlier.
   @introduced %{
+    {"queue", "--resume"} => {0, 174, 0},
     "--worktree" => {0, 157, 1},
     "--thread-source" => {0, 157, 1},
     "--cyber-access-program" => {0, 162, 0}
@@ -88,7 +92,16 @@ defmodule Mix.Tasks.Codex.Contract do
       "--help" => "help",
       "--config" => "emitted as -c",
       "--image" => "listed, but codex rejects it: does not support image attachments",
-      "--worktree" => "listed, but codex rejects it outside new sessions and forks"
+      "--worktree" => "listed, but codex rejects it outside new sessions and forks",
+      # Listed by older CLIs only; Commands.Queue raises for these.
+      "--model" => "removed in 0.174.0",
+      "--sandbox" => "removed in 0.174.0",
+      "--local-provider" => "removed in 0.174.0",
+      "--add-dir" => "removed in 0.174.0",
+      "--oss" => "removed in 0.174.0",
+      "--approve-for-me" => "removed in 0.174.0",
+      "--dangerously-bypass-approvals-and-sandbox" => "removed in 0.174.0",
+      "--dangerously-bypass-hook-trust" => "removed in 0.174.0"
     },
     "plugin list" => %{"--help" => "help", "--config" => "emitted as -c"},
     "plugin add" => %{"--help" => "help", "--config" => "emitted as -c"},
@@ -118,17 +131,10 @@ defmodule Mix.Tasks.Codex.Contract do
     Queue.new("thread", "message",
       remote: "ws://127.0.0.1:9",
       remote_auth_token_env: "TOKEN",
-      model: "gpt-5",
       profile: "contract",
-      local_provider: "ollama",
       cd: "/tmp",
-      add_dir: "/tmp",
-      sandbox: :read_only,
-      oss: true,
-      approve_for_me: true,
+      resume: true,
       strict_config: true,
-      dangerously_bypass_approvals_and_sandbox: true,
-      dangerously_bypass_hook_trust: true,
       enable: "some-feature",
       disable: "other-feature"
     )
@@ -397,12 +403,14 @@ defmodule Mix.Tasks.Codex.Contract do
 
   # A flag newer than the installed CLI is expected to be missing from its
   # help; the builder documents the version it needs.
-  defp introduced_after?(_flag, nil), do: false
+  defp introduced_after?(_label, _flag, nil), do: false
 
-  defp introduced_after?(flag, version) do
-    case Map.fetch(@introduced, flag) do
-      {:ok, introduced} -> version < introduced
-      :error -> false
+  defp introduced_after?(label, flag, version) do
+    command = label |> String.split() |> hd()
+
+    case @introduced[{command, flag}] || @introduced[flag] do
+      nil -> false
+      introduced -> version < introduced
     end
   end
 
@@ -429,7 +437,7 @@ defmodule Mix.Tasks.Codex.Contract do
 
     missing_flags =
       flags
-      |> Enum.reject(&(MapSet.member?(accepted, &1) or introduced_after?(&1, version)))
+      |> Enum.reject(&(MapSet.member?(accepted, &1) or introduced_after?(label, &1, version)))
       |> Enum.map(&"#{label}: #{&1} is not in `codex #{label} --help`")
 
     missing_exec_level =
@@ -441,7 +449,9 @@ defmodule Mix.Tasks.Codex.Contract do
           exec_accepted = help_flags(binary, ["exec"])
 
           flags
-          |> Enum.reject(&(MapSet.member?(exec_accepted, &1) or introduced_after?(&1, version)))
+          |> Enum.reject(
+            &(MapSet.member?(exec_accepted, &1) or introduced_after?(label, &1, version))
+          )
           |> Enum.map(&"#{label}: #{&1} (before the subcommand) is not in `codex exec --help`")
       end
 

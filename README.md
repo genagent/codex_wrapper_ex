@@ -809,8 +809,13 @@ message for an existing session, named by id or exact session name:
 ```
 
 Codex looks the thread up in its local thread store, or on the app server
-given with `remote: "ws://..."`. The message travels in argv, so it is
-visible in the process table.
+given with `remote: "ws://..."`. `resume: true` also tries to resume the
+thread (codex-cli 0.174.0). The message travels in argv, so it is visible in
+the process table.
+
+codex-cli 0.174.0 removed the model, sandbox, provider, writable-directory
+and approval flags from `codex queue`, so `Queue` raises `ArgumentError` for
+those options.
 
 ## Session lifecycle
 
