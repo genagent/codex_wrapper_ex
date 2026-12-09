@@ -10,6 +10,7 @@
 ### Features
 
 * Add `CodexWrapper.ChildEnv.release_scrub/1` and `normalize/3` for building child environments from a supplied parent environment.
+* Add `CodexWrapper.History.read_from/2`, `read_chunk/3`, `follow/2`, `parse_line/1` and `CodexWrapper.History.Position` for following a running rollout, plain or `.jsonl.zst`.
 
 ### Bug Fixes
 

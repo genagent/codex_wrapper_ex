@@ -88,6 +88,18 @@ defmodule CodexWrapper.History do
   rollout returns `{:error, {:unsupported, :zstd}}`; plain rollouts still
   read, and `list_sessions/2` lists both.
 
+  ## Following a running session
+
+  `read_from/2` returns what was appended since a saved
+  `CodexWrapper.History.Position`, and notices a log that was truncated
+  or replaced. `follow/2` wraps it in a polling stream. Offsets are
+  counted without compression, so a position survives codex compressing
+  the rollout, and either the plain or the `.zst` path can be passed.
+
+      path
+      |> CodexWrapper.History.follow(from: :start, idle_timeout: 5_000)
+      |> Enum.each(&IO.inspect/1)
+
   ## Usage
 
       {:ok, history} = CodexWrapper.History.home()
@@ -100,7 +112,7 @@ defmodule CodexWrapper.History do
       Enum.take(log.entries, 5)
   """
 
-  alias CodexWrapper.History.{SessionLog, SessionSummary}
+  alias CodexWrapper.History.{Follow, Log, Position, SessionLog, SessionSummary}
 
   @enforce_keys [:root]
   defstruct [:root]
@@ -250,6 +262,107 @@ defmodule CodexWrapper.History do
     |> Stream.flat_map(&decode_line/1)
   end
 
+  @doc """
+  Parse one rollout line into a `t:entry/0`.
+
+  Returns `:error` for a line that is not JSON. A byte that is not valid
+  UTF-8 is replaced instead of losing the entry.
+
+      iex> CodexWrapper.History.parse_line(~s({"type":"event_msg","payload":{"type":"x"}}))
+      {:ok, %{timestamp: nil, type: "event_msg", payload: %{"type" => "x"}, ordinal: nil}}
+  """
+  @spec parse_line(String.t()) :: {:ok, entry()} | :error
+  def parse_line(line) when is_binary(line) do
+    case line |> String.replace_invalid() |> decode_line() do
+      [entry] -> {:ok, entry}
+      [] -> :error
+    end
+  end
+
+  @typedoc "An entry and the byte offset (without compression) where its line starts."
+  @type chunk_entry :: %{offset: non_neg_integer(), entry: entry()}
+
+  @typedoc "Why a positioned read failed."
+  @type read_error :: {:read, term()} | {:unsupported, :zstd}
+
+  @doc """
+  Read the entries appended to a rollout since `position`.
+
+  Call it repeatedly, passing back the returned position, to follow a
+  running session. A last line codex has not finished writing is left
+  for the next call; a complete line that is not JSON is skipped. Unlike
+  `read_session/2`, the entries include the `session_meta` line.
+
+  `path` may name the plain or the `.zst` file; whichever exists is read.
+  A compressed log is decompressed from the start on every call, and its
+  last line needs no newline, since nothing more is written to it.
+
+  Returns `{:ok, {:appended, entries, next_position}}` (entries may be
+  empty), `{:ok, :truncated}` when the log is now shorter than
+  `position`, or `{:ok, :replaced}` when the bytes at its start or before
+  `position` are not the ones read earlier. After either, start again
+  from `%Position{}`. Returns `{:error, {:read, reason}}`, or
+  `{:error, {:unsupported, :zstd}}` for a compressed log on OTP 27.
+  """
+  @spec read_from(Path.t(), Position.t()) ::
+          {:ok, {:appended, [entry()], Position.t()} | :truncated | :replaced}
+          | {:error, read_error()}
+  def read_from(path, %Position{} = position \\ %Position{}) do
+    case Follow.read_chunk(path, position, []) do
+      {:ok, {:appended, records, next}} -> {:ok, {:appended, Enum.map(records, & &1.entry), next}}
+      other -> other
+    end
+  end
+
+  @doc """
+  Like `read_from/2`, but gives each entry with its byte offset and can
+  stop after about `:max_bytes`.
+
+  An entry that would go past `:max_bytes` is left for the next read,
+  except that the first one is always returned. Repeat until no entries
+  come back to reach the end. Pass an entry's offset to
+  `Position.at_offset/2` to read from it again later. The limit does not
+  apply to a compressed log.
+
+  ## Options
+
+    * `:max_bytes` - read at most about this many bytes (default: no limit)
+  """
+  @spec read_chunk(Path.t(), Position.t(), keyword()) ::
+          {:ok, {:appended, [chunk_entry()], Position.t()} | :truncated | :replaced}
+          | {:error, read_error()}
+  def read_chunk(path, %Position{} = position, opts \\ []),
+    do: Follow.read_chunk(path, position, opts)
+
+  @doc """
+  A lazy stream of the entries codex appends to a rollout.
+
+  Polls with `read_from/2`. The stream does not end on its own unless
+  `:idle_timeout` or `:until` is given. It raises `File.Error` if the log
+  cannot be read, and `ArgumentError` for a compressed log on OTP 27. To
+  resume across restarts, call `read_from/2` in your own loop and save
+  the position.
+
+  ## Options
+
+    * `:from` - `:end` (default), `:start`, `{:before_end, bytes}`, or a
+      `CodexWrapper.History.Position`
+    * `:interval` - poll interval in ms (default `500`)
+    * `:idle_timeout` - end after this many ms without a new entry
+      (default `:infinity`)
+    * `:until` - `fn entry -> boolean end`; end after the first entry for
+      which it returns true (that entry is included)
+    * `:on_reset` - when the log is truncated or replaced: `:restart`
+      (default; read it again from the start), `:emit` (also emit
+      `{:reset, :truncated | :replaced}`), or `:halt`
+
+        CodexWrapper.History.follow(path,
+          until: &match?(%{type: "event_msg", payload: %{"type" => "task_complete"}}, &1)
+        )
+  """
+  @spec follow(Path.t(), keyword()) :: Enumerable.t()
+  def follow(path, opts \\ []), do: Follow.follow(path, opts)
+
   # --- Reading ---
 
   defp read_summary(%SessionSummary{compressed?: true} = summary) do
@@ -365,12 +478,8 @@ defmodule CodexWrapper.History do
     end
   end
 
-  defp zstd?, do: Code.ensure_loaded?(:zstd)
-
-  # Resolved at run time: :zstd exists only on OTP 28 and later, and naming
-  # it in a remote call makes the compiler and dialyzer report it as
-  # undefined on OTP 27. Only called after zstd?/0 returned true.
-  defp zstd, do: String.to_existing_atom("zstd")
+  defp zstd?, do: Log.zstd?()
+  defp zstd, do: Log.zstd()
 
   # --- Listing ---
 
