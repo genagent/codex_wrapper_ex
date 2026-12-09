@@ -143,13 +143,15 @@ defmodule CodexWrapper.Runner.ForcolaEvidenceContractTest do
 
     config =
       fixture(ctx, script,
-        timeout: 500,
+        # Long enough for the script to install its traps on a loaded CI
+        # runner (claude_wrapper_ex#375).
+        timeout: 1_500,
         env: [{"INT_MARKER", marker}],
         runner_options: [
           shim_path: ctx.shim,
           env_mode: :replace,
           max_output_bytes: 1_024,
-          idle_timeout_ms: 2_000,
+          idle_timeout_ms: 5_000,
           interrupt_signal: :int,
           interrupt_grace_ms: 1_000,
           kill_grace_ms: 100
@@ -158,7 +160,7 @@ defmodule CodexWrapper.Runner.ForcolaEvidenceContractTest do
 
     ref = ctx.reference
 
-    assert {:error, {:timeout, 500}} =
+    assert {:error, {:timeout, 1_500}} =
              Exec.execute(Exec.new("p"), config, execution_observer: {self(), ref})
 
     assert_receive {^ref,

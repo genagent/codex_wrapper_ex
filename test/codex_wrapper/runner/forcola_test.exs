@@ -6,6 +6,11 @@ defmodule CodexWrapper.Runner.ForcolaTest do
 
   alias CodexWrapper.Runner.Forcola
 
+  # Deadline for tests whose script must start (install a trap, write a
+  # pidfile, print a line) before it fires: long enough for a loaded CI
+  # runner (claude_wrapper_ex#375).
+  @timeout 1_500
+
   # Whether an OS process is still alive (kill -0 succeeds).
   defp os_alive?(pid) do
     match?({_, 0}, System.cmd("kill", ["-0", pid], stderr_to_stdout: true))
@@ -69,7 +74,7 @@ defmodule CodexWrapper.Runner.ForcolaTest do
       while :; do /bin/sleep 0.01; done
       """
 
-      assert {:error, :timeout} = Forcola.run("sh", ["-c", script], [], 300)
+      assert {:error, :timeout} = Forcola.run("sh", ["-c", script], [], @timeout)
       assert File.read!(marker) == "interrupted"
     end
 
@@ -80,7 +85,7 @@ defmodule CodexWrapper.Runner.ForcolaTest do
 
       # The child records its pid, then sleeps well past the timeout.
       assert {:error, :timeout} =
-               Forcola.run("sh", ["-c", "echo $$ > #{pidfile}; sleep 30"], [], 500)
+               Forcola.run("sh", ["-c", "echo $$ > #{pidfile}; sleep 30"], [], @timeout)
 
       # Forcola confirms the group is dead before run/4 returns, so the
       # recorded process must already be gone -- no leaked CLI.
@@ -125,15 +130,15 @@ defmodule CodexWrapper.Runner.ForcolaTest do
     test "a whole-run timeout yields a typed error" do
       script = "echo first; sleep 10; echo never"
 
-      assert ["first", {:error, {:timeout, 500}}] =
-               Forcola.stream_lines("sh", ["-c", script], [], 500) |> Enum.to_list()
+      assert ["first", {:error, {:timeout, @timeout}}] =
+               Forcola.stream_lines("sh", ["-c", script], [], @timeout) |> Enum.to_list()
     end
 
     test "an idle timeout yields a distinct typed error" do
       script = "echo first; sleep 10; echo never"
 
-      assert ["first", {:error, {:idle_timeout, 300}}] =
-               Forcola.stream_lines("sh", ["-c", script], [idle_timeout_ms: 300], 5_000)
+      assert ["first", {:error, {:idle_timeout, @timeout}}] =
+               Forcola.stream_lines("sh", ["-c", script], [idle_timeout_ms: @timeout], 5_000)
                |> Enum.to_list()
     end
 
@@ -180,8 +185,8 @@ defmodule CodexWrapper.Runner.ForcolaTest do
       while :; do /bin/sleep 0.01; done
       """
 
-      assert [{:error, {:timeout, 300}}] =
-               Forcola.stream_lines("sh", ["-c", script], [], 300) |> Enum.to_list()
+      assert [{:error, {:timeout, @timeout}}] =
+               Forcola.stream_lines("sh", ["-c", script], [], @timeout) |> Enum.to_list()
 
       assert File.read!(marker) == "interrupted"
     end
