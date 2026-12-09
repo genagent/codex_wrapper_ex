@@ -42,6 +42,19 @@ defmodule CodexWrapper.Options do
     Enum.reduce(opts, resume, &exec_resume_opt/2)
   end
 
+  @doc false
+  @spec resume(String.t() | :last, String.t(), keyword()) :: ExecResume.t()
+  def resume(:last, prompt, opts) do
+    resume = ExecResume.new() |> ExecResume.last() |> ExecResume.prompt(prompt)
+    Enum.reduce(opts, resume, &exec_resume_opt/2)
+  end
+
+  def resume(thread_id, prompt, opts) when is_binary(thread_id) and thread_id != "",
+    do: exec_resume(thread_id, prompt, opts)
+
+  def resume(other, _prompt, _opts),
+    do: bad_value!(:resume, other, "a non-empty thread id string or :last")
+
   # --- Exec ---
 
   defp exec_opt({:prompt_input, v}, command),
@@ -206,7 +219,7 @@ defmodule CodexWrapper.Options do
             "codex exec resume does not accept it"
   end
 
-  defp exec_resume_opt(other, _e), do: unknown!(other, "a resumed session turn")
+  defp exec_resume_opt(other, _e), do: unknown!(other, "a resumed turn (codex exec resume)")
 
   # --- Review ---
 

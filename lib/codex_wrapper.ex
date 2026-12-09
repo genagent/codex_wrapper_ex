@@ -26,7 +26,7 @@ defmodule CodexWrapper do
   """
 
   alias CodexWrapper.Commands.{Completion, Version}
-  alias CodexWrapper.{Config, Exec, JsonLineEvent, Options, Result, Review, Runner}
+  alias CodexWrapper.{Config, Exec, ExecResume, JsonLineEvent, Options, Result, Review, Runner}
 
   @doc """
   Get the Codex CLI version.
@@ -116,6 +116,14 @@ defmodule CodexWrapper do
     * `:session_observer` - `{local_pid, reference}` for an early native thread
       observation. Requires an observed runner; see `CodexWrapper.ObservedExecution`.
 
+  Resume option:
+    * `:resume` - Resume an existing thread instead of starting one: a thread id
+      (or a thread name codex accepts), or `:last` for the most recent thread
+      recorded for the working directory. Runs `codex exec resume` through
+      `CodexWrapper.ExecResume`. The exec options below then map as they do for a
+      resumed `CodexWrapper.Session` turn: `:worktree` and `:thread_source`
+      raise, because `codex exec resume` does not accept them.
+
   Exec options (passed to `Exec` builder):
     * `:prompt_input` - `:stdin` (default) or `:argv`; see `CodexWrapper.Exec.prompt_input/2`
     * `:model` - Model name
@@ -157,13 +165,14 @@ defmodule CodexWrapper do
 
       CodexWrapper.exec("fix the tests")
       CodexWrapper.exec("implement the feature", working_dir: "/path/to/repo", model: "o3")
+      CodexWrapper.exec("now add tests", resume: thread_id)
   """
   @spec exec(String.t(), keyword()) :: {:ok, Result.t()} | {:error, term()}
   def exec(prompt, opts \\ []) do
     {config_opts, exec_opts, execution_opts} = split_opts(opts)
     config = Config.new(config_opts)
-    exec = Options.exec(prompt, exec_opts)
-    Exec.execute(exec, config, execution_opts)
+    {module, command} = exec_command(prompt, exec_opts)
+    module.execute(command, config, execution_opts)
   end
 
   @doc """
@@ -174,13 +183,14 @@ defmodule CodexWrapper do
   ## Examples
 
       {:ok, events} = CodexWrapper.exec_json("fix the tests")
+      {:ok, events} = CodexWrapper.exec_json("continue", resume: :last)
   """
   @spec exec_json(String.t(), keyword()) :: {:ok, [JsonLineEvent.t()]} | {:error, term()}
   def exec_json(prompt, opts \\ []) do
     {config_opts, exec_opts, execution_opts} = split_opts(opts)
     config = Config.new(config_opts)
-    exec = Options.exec(prompt, exec_opts)
-    Exec.execute_json(exec, config, execution_opts)
+    {module, command} = exec_command(prompt, exec_opts)
+    module.execute_json(command, config, execution_opts)
   end
 
   @doc """
@@ -190,9 +200,17 @@ defmodule CodexWrapper do
   See `exec/2` for available options, except `:session_observer` (one-shot only).
   `:execution_observer` is also one-shot only and raises `ArgumentError` here.
 
+  With `resume: thread_id` or `resume: :last` the stream comes from
+  `codex exec resume`. It yields the same events and ends the same way,
+  including the final `%CodexWrapper.StreamError{}` on a timeout or a failed
+  start.
+
   ## Examples
 
       CodexWrapper.stream("fix the tests")
+      |> Enum.each(fn event -> IO.inspect(event.event_type) end)
+
+      CodexWrapper.stream("now add tests", resume: thread_id)
       |> Enum.each(fn event -> IO.inspect(event.event_type) end)
   """
   @spec stream(String.t(), keyword()) :: Enumerable.t()
@@ -203,8 +221,8 @@ defmodule CodexWrapper do
       do: raise(ArgumentError, "execution_observer is supported only by one-shot execution")
 
     config = Config.new(config_opts)
-    exec = Options.exec(prompt, exec_opts)
-    Exec.stream(exec, config)
+    {module, command} = exec_command(prompt, exec_opts)
+    module.stream(command, config)
   end
 
   @doc """
@@ -297,6 +315,16 @@ defmodule CodexWrapper do
     :idle_timeout_ms,
     :verbose
   ]
+
+  # `:resume` picks the builder: a new thread runs `codex exec`, a resumed
+  # one `codex exec resume`. Both builders expose the same execute/3,
+  # execute_json/3 and stream/2, so callers dispatch on the module.
+  defp exec_command(prompt, opts) do
+    case Keyword.pop(opts, :resume) do
+      {nil, opts} -> {Exec, Options.exec(prompt, opts)}
+      {target, opts} -> {ExecResume, Options.resume(target, prompt, opts)}
+    end
+  end
 
   defp split_opts(opts) do
     {config_opts, remaining} = Enum.split_with(opts, fn {k, _v} -> k in @config_keys end)

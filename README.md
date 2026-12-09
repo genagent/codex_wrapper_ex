@@ -566,6 +566,22 @@ ExecResume.new()
 |> ExecResume.execute(config)
 ```
 
+`CodexWrapper.exec/2`, `exec_json/2` and `stream/2` take `resume:` with a
+thread id or `:last`, and then run `codex exec resume`. A resumed stream
+yields the same `%JsonLineEvent{}` values and the same final
+`%CodexWrapper.StreamError{}` as a new one:
+
+```elixir
+CodexWrapper.stream("Now add tests", resume: thread_id, working_dir: "/path/to/project")
+|> Enum.each(fn event -> IO.inspect(event.event_type) end)
+
+{:ok, result} = CodexWrapper.exec("Continue", resume: :last)
+```
+
+The other options map as they do for a resumed session turn: exec-level
+options go before `resume`, `:sandbox` becomes `-c sandbox_mode="..."`, and
+`:worktree` and `:thread_source` raise. `resume: nil` starts a new thread.
+
 ### Forking
 
 `CodexWrapper.ExecFork` wraps `codex exec fork <SESSION_ID> [PROMPT]`. It

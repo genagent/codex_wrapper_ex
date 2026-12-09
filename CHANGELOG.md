@@ -10,6 +10,7 @@
 ### Features
 
 * Add `CodexWrapper.ChildEnv.release_scrub/1` and `normalize/3` for building child environments from a supplied parent environment.
+* Add a `resume:` option (a thread id or `:last`) to `CodexWrapper.exec/2`, `exec_json/2` and `stream/2`, which runs `codex exec resume`; a resumed stream yields the same events and `StreamError` as a new one.
 
 ### Bug Fixes
 
