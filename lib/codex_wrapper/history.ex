@@ -62,6 +62,14 @@ defmodule CodexWrapper.History do
   `find_session/2` and `read_session/2` resolve the id when they are
   called.
 
+  ## Lookups
+
+    * `list_sessions/2` with `cwd: dir` keeps sessions whose `session_meta`
+      records `dir` as their working directory.
+    * `latest_session/3` is the newest session started in a directory.
+    * `resolve_session/2` takes a full thread id or a unique prefix of one,
+      such as the short id a user copies from a listing.
+
   This module only reads. Archive, unarchive and delete go through the CLI
   with `CodexWrapper.Commands.Archive`. It covers rollout files only, not
   `session_index.jsonl`, `thread_history_1.sqlite` or the app-server's
@@ -86,7 +94,9 @@ defmodule CodexWrapper.History do
 
   `:zstd` ships with OTP 28 and later. On OTP 27, reading a compressed
   rollout returns `{:error, {:unsupported, :zstd}}`; plain rollouts still
-  read, and `list_sessions/2` lists both.
+  read, and `list_sessions/2` lists both. A compressed rollout's working
+  directory cannot be read on OTP 27 either, so it never matches a `:cwd`
+  filter there.
 
   ## Following a running session
 
@@ -136,6 +146,12 @@ defmodule CodexWrapper.History do
           | {:before, NaiveDateTime.t()}
           | {:limit, pos_integer()}
           | {:sort, :recency_desc | :recency_asc}
+          | {:cwd, String.t()}
+
+  @type latest_opt ::
+          {:archived, boolean() | :all}
+          | {:after, NaiveDateTime.t()}
+          | {:before, NaiveDateTime.t()}
 
   @chunk_bytes 65_536
   @meta_scan 8
@@ -181,9 +197,22 @@ defmodule CodexWrapper.History do
     * `:limit` - keep at most this many, after sorting.
     * `:sort` - `:recency_desc` (default) or `:recency_asc`, by
       `started_at`, then id.
+    * `:cwd` - keep sessions whose metadata records this working
+      directory. See "Working directory" below.
 
   A session present as both `.jsonl` and `.jsonl.zst` is listed once,
   preferring the plain file.
+
+  ## Working directory
+
+  The other filters use only file names. `:cwd` has to open each candidate
+  and read its first non-blank line: the `cwd` of its payload (or of the
+  line itself, in older files without codex's envelope) must equal `dir`
+  exactly, as a string. The path is not expanded or normalized, so pass it
+  the way codex records it, usually an absolute path such as
+  `File.cwd!()`. Files with no recorded `cwd`, files that cannot be read,
+  and, on OTP 27, compressed rollouts never match. Files are opened in
+  sorted order and only until `:limit` is reached.
   """
   @spec list_sessions(t(), [list_opt()]) :: {:ok, [SessionSummary.t()]}
   def list_sessions(%__MODULE__{} = history, opts \\ []) do
@@ -201,9 +230,41 @@ defmodule CodexWrapper.History do
       |> filter_time(Keyword.get(opts, :after), &(NaiveDateTime.compare(&1, &2) == :gt))
       |> filter_time(Keyword.get(opts, :before), &(NaiveDateTime.compare(&1, &2) == :lt))
       |> sort(Keyword.get(opts, :sort, :recency_desc))
+      |> filter_cwd(Keyword.get(opts, :cwd))
       |> limit(Keyword.get(opts, :limit))
 
     {:ok, sessions}
+  end
+
+  @doc """
+  The newest session started in `dir`.
+
+  The first entry of `list_sessions(history, cwd: dir)`, newest first, so
+  only as many rollouts are opened as it takes to find one. `dir` is
+  compared as `:cwd` compares it. `opts` takes `list_sessions/2`'s
+  `:archived`, `:after` and `:before`; `:cwd`, `:sort` and `:limit` raise
+  `ArgumentError`, because this function sets them.
+
+  Returns `{:error, :not_found}` when no session matches.
+  """
+  @spec latest_session(t(), String.t(), [latest_opt()]) ::
+          {:ok, SessionSummary.t()} | {:error, :not_found}
+  def latest_session(%__MODULE__{} = history, dir, opts \\ []) when is_binary(dir) do
+    case Keyword.take(opts, [:cwd, :sort, :limit]) do
+      [] ->
+        :ok
+
+      [{key, _} | _] ->
+        raise ArgumentError, "latest_session/3 sets #{inspect(key)} itself; do not pass it"
+    end
+
+    {:ok, sessions} =
+      list_sessions(history, opts ++ [cwd: dir, sort: :recency_desc, limit: 1])
+
+    case sessions do
+      [summary] -> {:ok, summary}
+      [] -> {:error, :not_found}
+    end
   end
 
   @doc """
@@ -225,6 +286,49 @@ defmodule CodexWrapper.History do
       end
     else
       {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Find a session by full thread id or by a unique prefix of one.
+
+  Searches active and archived rollouts. An exact id match wins, even when
+  the same string is also a prefix of other ids. Otherwise the prefix must
+  match exactly one id. Matching is case-sensitive, and an empty reference
+  or one with glob characters or a path separator matches nothing.
+
+  Returns `{:ok, summary}` as `find_session/2` would for the matched id,
+  `{:error, {:ambiguous, ids}}` with the matching ids sorted when the
+  prefix matches more than one, or `{:error, :not_found}`.
+  """
+  @spec resolve_session(t(), String.t()) ::
+          {:ok, SessionSummary.t()} | {:error, :not_found | {:ambiguous, [String.t()]}}
+  def resolve_session(%__MODULE__{} = history, ref) when is_binary(ref) do
+    if valid_id?(ref) do
+      # The wildcard only narrows the candidates: its leading `*` can also
+      # match inside the timestamp, so the parsed id is checked as well.
+      matches =
+        history
+        |> rollout_paths(:all, "rollout-*-#{ref}*.jsonl*")
+        |> Enum.flat_map(&summary/1)
+        |> Enum.filter(&String.starts_with?(&1.id, ref))
+        |> dedupe()
+
+      case Enum.find(matches, &(&1.id == ref)) do
+        nil -> resolve_prefix(matches)
+        exact -> {:ok, exact}
+      end
+    else
+      {:error, :not_found}
+    end
+  end
+
+  defp resolve_prefix([]), do: {:error, :not_found}
+
+  defp resolve_prefix([first | _] = matches) do
+    case matches |> Enum.map(& &1.id) |> Enum.uniq() do
+      [_id] -> {:ok, first}
+      ids -> {:error, {:ambiguous, ids}}
     end
   end
 
@@ -562,7 +666,45 @@ defmodule CodexWrapper.History do
   defp sort_key(%SessionSummary{started_at: time, id: id}),
     do: {1, NaiveDateTime.to_iso8601(time), id}
 
-  defp limit(summaries, nil), do: summaries
+  defp filter_cwd(summaries, nil), do: summaries
+
+  defp filter_cwd(summaries, dir) when is_binary(dir),
+    do: Stream.filter(summaries, &ran_in?(&1, dir))
+
+  defp filter_cwd(_summaries, dir),
+    do: raise(ArgumentError, ":cwd must be a string path, got: #{inspect(dir)}")
+
+  defp ran_in?(%SessionSummary{compressed?: compressed?, path: path}, dir) do
+    if compressed? and not zstd?(), do: false, else: recorded_cwd(path) == dir
+  end
+
+  # The first non-blank line's `cwd`, from its payload when it has one,
+  # decoded lossily so that an invalid byte elsewhere in the line does not
+  # hide it. Reading is best effort: a file that moved, cannot be read or
+  # fails to decompress records nothing, whichever way the failure is raised.
+  defp recorded_cwd(path) do
+    path
+    |> stream_lines()
+    |> Enum.find(&(String.trim(&1) != ""))
+    |> case do
+      nil ->
+        nil
+
+      line ->
+        case Jason.decode(String.replace_invalid(line)) do
+          {:ok, %{"payload" => payload}} -> cwd_of(payload)
+          {:ok, decoded} -> cwd_of(decoded)
+          {:error, _} -> nil
+        end
+    end
+  catch
+    _kind, _reason -> nil
+  end
+
+  defp cwd_of(%{"cwd" => cwd}) when is_binary(cwd), do: cwd
+  defp cwd_of(_), do: nil
+
+  defp limit(summaries, nil), do: Enum.to_list(summaries)
 
   defp limit(summaries, n) when is_integer(n) and n > 0, do: Enum.take(summaries, n)
 
