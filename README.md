@@ -908,6 +908,27 @@ bounded memory. Compressed files need OTP 28 or later (`:zstd`); on OTP 27
 they return `{:error, {:unsupported, :zstd}}`. `session_index.jsonl`,
 `thread_history_1.sqlite` and the app-server thread view are not covered.
 
+Lookups:
+
+```elixir
+# Sessions recorded as running in a directory, newest first
+{:ok, here} = History.list_sessions(history, cwd: File.cwd!())
+
+# The newest one
+{:ok, latest} = History.latest_session(history, File.cwd!())
+
+# A full thread id, or a unique prefix of one
+{:ok, summary} = History.resolve_session(history, "019b1e96")
+# {:error, {:ambiguous, ids}} when the prefix matches more than one id
+```
+
+`cwd:` compares the `cwd` recorded in each rollout's first line with the
+given path, exactly, as a string, so it opens each candidate file (in sorted
+order, and only until `:limit` is reached). On OTP 27 a compressed rollout's
+`cwd` cannot be read, so it never matches. `resolve_session/2` searches
+active and archived rollouts; an exact id wins over longer ids it prefixes,
+and it returns `{:error, :not_found}` when nothing matches.
+
 They return `{:error, :no_session}` if no turn has run yet, since the
 session id only exists once the CLI has created it.
 
