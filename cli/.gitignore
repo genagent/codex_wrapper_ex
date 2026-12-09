@@ -1,0 +1,4 @@
+/_build/
+/deps/
+/codexw
+erl_crash.dump
