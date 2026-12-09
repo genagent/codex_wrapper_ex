@@ -20,7 +20,16 @@ defmodule CodexWrapper.Exec do
 
   @behaviour CodexWrapper.Command
 
-  alias CodexWrapper.{Command, Config, ConfigFields, JsonLineEvent, Result, Runner, Telemetry}
+  alias CodexWrapper.{
+    Command,
+    Config,
+    ConfigFields,
+    Connection,
+    JsonLineEvent,
+    Result,
+    Runner,
+    Telemetry
+  }
 
   @type sandbox_mode :: :read_only | :workspace_write | :danger_full_access
   @type reasoning_summary :: :auto | :concise | :detailed | :none
@@ -69,10 +78,11 @@ defmodule CodexWrapper.Exec do
           approve_for_me: boolean(),
           worktree: boolean(),
           thread_source: String.t() | nil,
-          cyber_access_program: cyber_access_program() | nil
+          cyber_access_program: cyber_access_program() | nil,
+          connection: struct()
         }
 
-  # One field over credo's struct size warning (31). The typed config
+  # Over credo's struct size warning (31). The typed config
   # fields already share one map; the remaining fields are public builder
   # state.
   # credo:disable-for-next-line Credo.Check.Warning.StructFieldAmount
@@ -108,7 +118,8 @@ defmodule CodexWrapper.Exec do
     strict_config: false,
     ignore_user_config: false,
     ignore_rules: false,
-    oss: false
+    oss: false,
+    connection: %Connection{}
   ]
 
   # --- Constructor ---
@@ -369,6 +380,43 @@ defmodule CodexWrapper.Exec do
   def disable(%__MODULE__{} = e, feature),
     do: %{e | disabled_features: e.disabled_features ++ [feature]}
 
+  @doc """
+  Connect to an existing app server (`--remote`), for example
+  `"ws://host:port"` or `"unix://PATH"`.
+
+  An explicit `model/2` or `reasoning_effort/2` updates the remote thread
+  for this turn and later ones; omitted settings are inherited from the
+  server. Verified in codex-cli 0.174.0.
+  """
+  @spec remote(t(), String.t()) :: t()
+  def remote(%__MODULE__{} = e, address) when is_binary(address),
+    do: put_in(e.connection.remote, address)
+
+  @doc """
+  Name the environment variable that holds the bearer token for a remote
+  websocket (`--remote-auth-token-env`).
+
+  Pass the variable's name, never the token: a value that is not a valid
+  name raises `ArgumentError`. Set the variable in the environment or in
+  `Config.env`. Verified in codex-cli 0.174.0.
+  """
+  @spec remote_auth_token_env(t(), String.t()) :: t()
+  def remote_auth_token_env(%__MODULE__{} = e, name) do
+    :ok = Connection.env_name!(name)
+    put_in(e.connection.remote_auth_token_env, name)
+  end
+
+  @doc """
+  Save trust for this project (`--trust`).
+
+  This is persistent: it applies to future chats too, lets the project's
+  MCP commands run outside the sandbox, and is saved even with
+  `ephemeral/1`. It does not override a project explicitly marked
+  untrusted. Verified in codex-cli 0.174.0.
+  """
+  @spec trust(t()) :: t()
+  def trust(%__MODULE__{} = e), do: put_in(e.connection.trust, true)
+
   # --- Typed config fields (`-c`) ---
 
   @doc """
@@ -532,6 +580,7 @@ defmodule CodexWrapper.Exec do
     |> add_bool("--worktree", e.worktree)
     |> add_opt("--thread-source", e.thread_source)
     |> add_opt("--cyber-access-program", format_cyber_access_program(e.cyber_access_program))
+    |> Kernel.++(Connection.args(e.connection))
     |> add_bool("--ignore-user-config", e.ignore_user_config)
     |> add_bool("--ignore-rules", e.ignore_rules)
     |> add_opt("--output-schema", e.output_schema)

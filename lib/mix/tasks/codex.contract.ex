@@ -60,6 +60,9 @@ defmodule Mix.Tasks.Codex.Contract do
   # an entry to one top-level command, for a flag others had earlier.
   @introduced %{
     {"queue", "--resume"} => {0, 174, 0},
+    {"exec", "--remote"} => {0, 174, 0},
+    {"exec", "--remote-auth-token-env"} => {0, 174, 0},
+    "--trust" => {0, 174, 0},
     "--worktree" => {0, 157, 1},
     "--thread-source" => {0, 157, 1},
     "--cyber-access-program" => {0, 162, 0}
@@ -183,6 +186,9 @@ defmodule Mix.Tasks.Codex.Contract do
     |> Exec.dangerously_bypass_approvals_and_sandbox()
     |> Exec.thread_source("contract")
     |> Exec.cyber_access_program(:standard)
+    |> Exec.remote("ws://127.0.0.1:9")
+    |> Exec.remote_auth_token_env("TOKEN")
+    |> Exec.trust()
     |> Exec.reasoning_effort("high")
     |> Exec.reasoning_summary(:concise)
     |> Exec.verbosity(:low)
@@ -230,6 +236,9 @@ defmodule Mix.Tasks.Codex.Contract do
     |> ExecResume.search()
     |> ExecResume.thread_source("contract")
     |> ExecResume.cyber_access_program(:standard)
+    |> ExecResume.remote("ws://127.0.0.1:9")
+    |> ExecResume.remote_auth_token_env("TOKEN")
+    |> ExecResume.trust()
     |> ExecResume.reasoning_effort("high")
     |> ExecResume.reasoning_summary(:concise)
     |> ExecResume.verbosity(:low)
@@ -266,6 +275,9 @@ defmodule Mix.Tasks.Codex.Contract do
     |> ExecFork.search()
     |> ExecFork.thread_source("contract")
     |> ExecFork.cyber_access_program(:standard)
+    |> ExecFork.remote("ws://127.0.0.1:9")
+    |> ExecFork.remote_auth_token_env("TOKEN")
+    |> ExecFork.trust()
     |> ExecFork.reasoning_effort("high")
     |> ExecFork.reasoning_summary(:concise)
     |> ExecFork.verbosity(:low)
@@ -311,6 +323,9 @@ defmodule Mix.Tasks.Codex.Contract do
     |> Review.approval_policy(:never)
     |> Review.search()
     |> Review.thread_source("contract")
+    |> Review.remote("ws://127.0.0.1:9")
+    |> Review.remote_auth_token_env("TOKEN")
+    |> Review.trust()
     |> Review.reasoning_effort("high")
     |> Review.reasoning_summary(:concise)
     |> Review.verbosity(:low)

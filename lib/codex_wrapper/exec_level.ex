@@ -11,7 +11,10 @@ defmodule CodexWrapper.ExecLevel do
   # `--cyber-access-program` and `--worktree` belong after the subcommand.
   #
   # The builders keep the exec-level options in one `exec_level` field so
-  # their structs stay under 32 fields.
+  # their structs stay under 32 fields. `connection` lives here for the same
+  # reason, but is emitted after the subcommand, whose help lists its flags.
+
+  alias CodexWrapper.Connection
 
   @type color_mode :: :always | :never | :auto
 
@@ -22,7 +25,8 @@ defmodule CodexWrapper.ExecLevel do
           oss: boolean(),
           local_provider: String.t() | nil,
           color: color_mode() | nil,
-          approve_for_me: boolean()
+          approve_for_me: boolean(),
+          connection: Connection.t()
         }
 
   defstruct [
@@ -32,7 +36,8 @@ defmodule CodexWrapper.ExecLevel do
     :color,
     add_dirs: [],
     oss: false,
-    approve_for_me: false
+    approve_for_me: false,
+    connection: %Connection{}
   ]
 
   @doc false
@@ -60,6 +65,7 @@ defmodule CodexWrapper.ExecLevel do
       "--cyber-access-program",
       format_cyber_access_program(Map.get(command, :cyber_access_program))
     )
+    |> Kernel.++(Connection.args(command.exec_level.connection))
   end
 
   @doc false

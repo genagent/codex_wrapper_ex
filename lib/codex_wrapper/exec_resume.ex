@@ -29,6 +29,7 @@ defmodule CodexWrapper.ExecResume do
     Command,
     Config,
     ConfigFields,
+    Connection,
     ExecLevel,
     JsonLineEvent,
     Result,
@@ -367,6 +368,25 @@ defmodule CodexWrapper.ExecResume do
   def cyber_access_program(%__MODULE__{} = e, program)
       when program in [:standard, :daybreak_blue, :daybreak_red],
       do: %{e | cyber_access_program: program}
+
+  @doc "Connect to an existing app server (`--remote`). See `CodexWrapper.Exec.remote/2`."
+  @spec remote(t(), String.t()) :: t()
+  def remote(%__MODULE__{} = e, address) when is_binary(address),
+    do: put_in(e.exec_level.connection.remote, address)
+
+  @doc """
+  Name the environment variable holding the remote bearer token
+  (`--remote-auth-token-env`). See `CodexWrapper.Exec.remote_auth_token_env/2`.
+  """
+  @spec remote_auth_token_env(t(), String.t()) :: t()
+  def remote_auth_token_env(%__MODULE__{} = e, name) do
+    :ok = Connection.env_name!(name)
+    put_in(e.exec_level.connection.remote_auth_token_env, name)
+  end
+
+  @doc "Persistently trust this project (`--trust`). See `CodexWrapper.Exec.trust/1`."
+  @spec trust(t()) :: t()
+  def trust(%__MODULE__{} = e), do: put_in(e.exec_level.connection.trust, true)
 
   # --- Typed config fields (`-c`) ---
 

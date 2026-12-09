@@ -29,7 +29,7 @@ to point at it).
 
 ## Codex CLI compatibility
 
-Tested against codex-cli 0.149.0 and 0.164.0. Both are pinned in PR CI.
+Tested against codex-cli 0.149.0, 0.164.0 and 0.174.0. All are pinned in PR CI.
 
 The Codex CLI moves quickly and has removed flags between releases, so a
 wrapper release is only known to match the version recorded here. Subcommands
@@ -438,6 +438,21 @@ After the subcommand, all three take `approval_policy/2`, `search/1,2`
 in the resume and review help but rejects it there ("cannot resume an
 existing session; use `codex exec fork --worktree`", "not supported for
 code review").
+
+## Remote app server and project trust
+
+`Exec`, `ExecResume`, `ExecFork` and `Review` take `remote/2` (`--remote`),
+`remote_auth_token_env/2` and `trust/1`. Verified in codex-cli 0.174.0.
+
+```elixir
+Exec.new("Fix the tests")
+|> Exec.remote("wss://host:4500")
+|> Exec.remote_auth_token_env("CODEX_REMOTE_TOKEN")
+```
+
+`remote_auth_token_env/2` takes the name of an environment variable, never
+the token. `trust/1` is persistent: it trusts the project for future chats
+too, including MCP commands outside the sandbox, even with `ephemeral/1`.
 
 ## Review builder
 
