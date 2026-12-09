@@ -32,8 +32,8 @@ defmodule CodexWrapper.Commands.Queue do
       `config :codex_wrapper, remote_auth_token_envs: [...]`, which is empty
       by default; see `CodexWrapper.Exec.remote_auth_token_env/2`
     * `:profile` - string
-    * `:cd` - string; codex lists it as a local server option, for use
-      without `:remote`
+    * `:cd` - string; a local server option. `codex queue` does not support
+      it with `:remote`, so passing both raises `ArgumentError`
     * `:strict_config` - boolean
     * `:config` (`-c`), `:enable`, `:disable` - string or list
 
@@ -99,6 +99,10 @@ defmodule CodexWrapper.Commands.Queue do
 
   def new(thread, message, opts) when is_binary(thread) and thread != "" and is_binary(message) do
     Enum.each(opts, &validate!/1)
+
+    if Keyword.has_key?(opts, :remote) and Keyword.has_key?(opts, :cd),
+      do: raise(ArgumentError, "options :remote and :cd cannot be combined for Commands.Queue")
+
     %__MODULE__{thread: thread, message: message, opts: opts}
   end
 

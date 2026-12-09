@@ -144,20 +144,28 @@ defmodule Mix.Tasks.Codex.Contract do
       {"exec fork", ExecFork.args(maximal_exec_fork())},
       {"exec fork", ExecFork.args(maximal_exec_fork_exclusive())},
       {"exec review", Review.args(maximal_review())},
-      {"queue", Queue.args(maximal_queue())}
+      {"queue", Queue.args(maximal_queue())},
+      {"queue", Queue.args(maximal_queue_remote())}
     ] ++ plugin_specs()
   end
 
   defp maximal_queue do
     Queue.new("thread", "message",
-      remote: "ws://127.0.0.1:9",
-      remote_auth_token_env: @token_env,
       profile: "contract",
       cd: "/tmp",
       resume: true,
       strict_config: true,
       enable: "some-feature",
       disable: "other-feature"
+    )
+  end
+
+  # --cd excludes --remote.
+  defp maximal_queue_remote do
+    Queue.new("thread", "message",
+      remote: "ws://127.0.0.1:9",
+      remote_auth_token_env: @token_env,
+      resume: true
     )
   end
 

@@ -24,12 +24,10 @@ defmodule CodexWrapper.Commands.QueueTest do
              ["queue", "--thread=thread-A", "--message=-also lint"]
   end
 
-  test "args/1 emits each option" do
+  test "args/1 emits each local option" do
     command =
       Queue.new("t", "m",
         resume: true,
-        remote: "unix://",
-        remote_auth_token_env: "TOKEN",
         profile: "ci",
         cd: "/repo",
         strict_config: true,
@@ -39,9 +37,25 @@ defmodule CodexWrapper.Commands.QueueTest do
       )
 
     assert Queue.args(command) ==
+             ["queue", "--thread=t", "--message=m", "--resume", "--profile=ci"] ++
+               ["--cd=/repo", "--strict-config", "-c", "a=1", "--enable=x", "--disable=y"]
+  end
+
+  test "args/1 emits the remote options" do
+    command =
+      Queue.new("t", "m", resume: true, remote: "unix://", remote_auth_token_env: "TOKEN")
+
+    assert Queue.args(command) ==
              ["queue", "--thread=t", "--message=m", "--resume", "--remote=unix://"] ++
-               ["--remote-auth-token-env=TOKEN", "--profile=ci", "--cd=/repo"] ++
-               ["--strict-config", "-c", "a=1", "--enable=x", "--disable=y"]
+               ["--remote-auth-token-env=TOKEN"]
+  end
+
+  test "new/3 rejects :remote together with :cd" do
+    for opts <- [[remote: "unix://", cd: "/repo"], [cd: "/repo", remote: "unix://"]] do
+      assert_raise ArgumentError, ~r/:remote and :cd cannot be combined/, fn ->
+        Queue.new("t", "m", opts)
+      end
+    end
   end
 
   test "new/3 raises for options codex queue no longer accepts" do
