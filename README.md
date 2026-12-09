@@ -30,6 +30,8 @@ to point at it).
 ## Codex CLI compatibility
 
 Tested against codex-cli 0.149.0, 0.164.0 and 0.174.0. All are pinned in PR CI.
+The pins check help text and config keys, not runtime behavior, and skip
+flags newer than the pinned version.
 
 The Codex CLI moves quickly and has removed flags between releases, so a
 wrapper release is only known to match the version recorded here. Subcommands
@@ -833,12 +835,17 @@ message for an existing session, named by id or exact session name:
 
 Codex looks the thread up in its local thread store, or on the app server
 given with `remote: "ws://..."`. `resume: true` also tries to resume the
-thread (codex-cli 0.174.0). The message travels in argv, so it is visible in
-the process table.
+thread (verified in codex-cli 0.167.0 and 0.174.0). The message travels in
+argv, so it is visible in the process table. `:cd` cannot be combined with
+`:remote`.
 
-codex-cli 0.174.0 removed the model, sandbox, provider, writable-directory
-and approval flags from `codex queue`, so `Queue` raises `ArgumentError` for
-those options.
+**Breaking change:** `Queue` no longer accepts `:model`, `:sandbox`,
+`:local_provider`, `:add_dir`, `:oss`, `:approve_for_me`,
+`:dangerously_bypass_approvals_and_sandbox` or
+`:dangerously_bypass_hook_trust`. codex-cli 0.167.0 and 0.174.0 reject those
+flags on `codex queue`. The wrapper raises `ArgumentError` whatever CLI is
+installed, including an older one that accepted them. A boolean set to
+`false` is still accepted.
 
 ## Session lifecycle
 

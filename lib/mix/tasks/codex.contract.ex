@@ -55,12 +55,13 @@ defmodule Mix.Tasks.Codex.Contract do
   @token_env "CODEX_CONTRACT_TOKEN"
 
   # First codex-cli version each flag is known in, for flags newer than the
-  # oldest pinned CLI (0.149.0). Checked against cached release binaries,
-  # except the 0.174.0 entries: that is the release they were verified in,
-  # and an earlier one may already have them. A `{command, flag}` key limits
-  # an entry to one top-level command, for a flag others had earlier.
+  # oldest pinned CLI (0.149.0). Checked against cached release binaries.
+  # `queue --resume` is verified in 0.167.0, and the other `{command, flag}`
+  # and `--trust` entries in 0.174.0; an earlier release may already have
+  # them. A `{command, flag}` key limits an entry to one top-level command,
+  # for a flag others had earlier.
   @introduced %{
-    {"queue", "--resume"} => {0, 174, 0},
+    {"queue", "--resume"} => {0, 167, 0},
     {"exec", "--remote"} => {0, 174, 0},
     {"exec", "--remote-auth-token-env"} => {0, 174, 0},
     "--trust" => {0, 174, 0},
@@ -96,16 +97,7 @@ defmodule Mix.Tasks.Codex.Contract do
       "--help" => "help",
       "--config" => "emitted as -c",
       "--image" => "listed, but codex rejects it: does not support image attachments",
-      "--worktree" => "listed, but codex rejects it outside new sessions and forks",
-      # Listed by older CLIs only; Commands.Queue raises for these.
-      "--model" => "removed in 0.174.0",
-      "--sandbox" => "removed in 0.174.0",
-      "--local-provider" => "removed in 0.174.0",
-      "--add-dir" => "removed in 0.174.0",
-      "--oss" => "removed in 0.174.0",
-      "--approve-for-me" => "removed in 0.174.0",
-      "--dangerously-bypass-approvals-and-sandbox" => "removed in 0.174.0",
-      "--dangerously-bypass-hook-trust" => "removed in 0.174.0"
+      "--worktree" => "listed, but codex rejects it outside new sessions and forks"
     },
     "plugin list" => %{"--help" => "help", "--config" => "emitted as -c"},
     "plugin add" => %{"--help" => "help", "--config" => "emitted as -c"},
@@ -114,6 +106,15 @@ defmodule Mix.Tasks.Codex.Contract do
     "plugin marketplace list" => %{"--help" => "help", "--config" => "emitted as -c"},
     "plugin marketplace upgrade" => %{"--help" => "help", "--config" => "emitted as -c"},
     "plugin marketplace remove" => %{"--help" => "help", "--config" => "emitted as -c"}
+  }
+
+  # Flags the builders retired, by subcommand, with the first CLI verified to
+  # reject them. Only an older CLI may list them without a builder; from that
+  # version on, one showing up in help again is reported.
+  @retired %{
+    "queue" =>
+      {{0, 167, 0}, ~w(--model --sandbox --local-provider --add-dir --oss --approve-for-me
+          --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust)}
   }
 
   # Each entry: {label, argv the builder produces}. Built maximally so
@@ -371,9 +372,11 @@ defmodule Mix.Tasks.Codex.Contract do
     Mix.shell().info(version(binary))
     Mix.shell().info("")
 
+    cli_version = parse_version(version(binary))
+
     findings =
-      check(binary, specs(), version: parse_version(version(binary))) ++
-        unbuilt(binary, specs()) ++ profile_probes(binary)
+      check(binary, specs(), version: cli_version) ++
+        unbuilt(binary, specs(), @unbuilt_allowlist, cli_version) ++ profile_probes(binary)
 
     if findings == [] do
       Mix.shell().info("No drift: every emitted flag is still accepted.")
@@ -403,9 +406,15 @@ defmodule Mix.Tasks.Codex.Contract do
 
   @doc false
   # Long flags each subcommand's help lists that none of `commands` emits
-  # for it and the allowlist does not cover.
-  @spec unbuilt(String.t(), [{String.t(), [String.t()]}], map()) :: [String.t()]
-  def unbuilt(binary, commands \\ specs(), allowlist \\ @unbuilt_allowlist) do
+  # for it and the allowlist does not cover. Retired flags are also covered
+  # when `version` predates their removal.
+  @spec unbuilt(
+          String.t(),
+          [{String.t(), [String.t()]}],
+          map(),
+          {non_neg_integer(), non_neg_integer(), non_neg_integer()} | nil
+        ) :: [String.t()]
+  def unbuilt(binary, commands \\ specs(), allowlist \\ @unbuilt_allowlist, version \\ nil) do
     commands
     |> Enum.group_by(fn {label, _argv} -> label end, fn {_label, argv} -> argv end)
     |> Enum.sort()
@@ -419,11 +428,12 @@ defmodule Mix.Tasks.Codex.Contract do
         |> MapSet.new()
 
       allowed = Map.get(allowlist, label, %{})
+      retired = retired_flags(label, version)
 
       binary
       |> help_flags(String.split(label))
       |> Enum.filter(&String.starts_with?(&1, "--"))
-      |> Enum.reject(&(MapSet.member?(emitted, &1) or Map.has_key?(allowed, &1)))
+      |> Enum.reject(&(MapSet.member?(emitted, &1) or Map.has_key?(allowed, &1) or &1 in retired))
       |> Enum.sort()
       |> Enum.map(&"#{label}: #{&1} is in `codex #{label} --help` but no builder emits it")
     end)
@@ -439,6 +449,17 @@ defmodule Mix.Tasks.Codex.Contract do
 
       nil ->
         nil
+    end
+  end
+
+  # Retired flags an installed CLI of `version` may still list. An unknown
+  # version excuses nothing.
+  defp retired_flags(_label, nil), do: []
+
+  defp retired_flags(label, version) do
+    case @retired[label] do
+      {removed, flags} when version < removed -> flags
+      _ -> []
     end
   end
 

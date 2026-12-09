@@ -23,7 +23,8 @@ defmodule CodexWrapper.Commands.Queue do
 
     * `:resume` - after queueing, try to resume the thread on the local
       daemon or the `:remote` server (`--resume`). A failed resume prints a
-      warning and the command still succeeds. Verified in codex-cli 0.174.0
+      warning and the command still succeeds. Verified in codex-cli 0.167.0
+      and 0.174.0
     * `:remote` - app server endpoint: `ws://host:port`, `wss://host:port`,
       `unix://` or `unix://PATH` (`--remote`)
     * `:remote_auth_token_env` - name of the environment variable holding
@@ -41,12 +42,13 @@ defmodule CodexWrapper.Commands.Queue do
 
   ## Removed options
 
-  codex-cli 0.174.0 no longer accepts the flags behind `:model`,
+  codex-cli 0.167.0 and 0.174.0 reject the flags behind `:model`,
   `:sandbox`, `:local_provider`, `:add_dir`, `:oss`, `:approve_for_me`,
   `:dangerously_bypass_approvals_and_sandbox` and
   `:dangerously_bypass_hook_trust` on `codex queue`. Passing one raises
   `ArgumentError`; a boolean set to `false` is still accepted and emits
-  nothing. They are not turned into `-c` overrides: codex says queued
+  nothing. This is a break in the wrapper itself: it raises whatever CLI is
+  installed, including an older one that accepted the flag. They are not turned into `-c` overrides: codex says queued
   messages use the thread's model, and a sandbox that is silently not
   applied would be worse than an error.
 
