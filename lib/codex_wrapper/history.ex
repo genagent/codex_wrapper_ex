@@ -280,7 +280,7 @@ defmodule CodexWrapper.History do
   end
 
   @typedoc "An entry and the byte offset (without compression) where its line starts."
-  @type record :: %{offset: non_neg_integer(), entry: entry()}
+  @type chunk_entry :: %{offset: non_neg_integer(), entry: entry()}
 
   @typedoc "Why a positioned read failed."
   @type read_error :: {:read, term()} | {:unsupported, :zstd}
@@ -329,7 +329,7 @@ defmodule CodexWrapper.History do
     * `:max_bytes` - read at most about this many bytes (default: no limit)
   """
   @spec read_chunk(Path.t(), Position.t(), keyword()) ::
-          {:ok, {:appended, [record()], Position.t()} | :truncated | :replaced}
+          {:ok, {:appended, [chunk_entry()], Position.t()} | :truncated | :replaced}
           | {:error, read_error()}
   def read_chunk(path, %Position{} = position, opts \\ []),
     do: Follow.read_chunk(path, position, opts)
