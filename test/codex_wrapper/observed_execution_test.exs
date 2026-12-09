@@ -187,9 +187,11 @@ defmodule CodexWrapper.ObservedExecutionTest do
         emit(completed()) <>
         "while :; do printf 'working\\n'; sleep 0.02; done\n"
 
+    # The script must emit its events before the deadline; 1.5 s leaves room
+    # for a loaded CI runner (claude_wrapper_ex#375).
     start = System.monotonic_time(:millisecond)
-    assert {:error, {:timeout, 150}} = execute(context, script, timeout: 150)
-    assert System.monotonic_time(:millisecond) - start < 2_000
+    assert {:error, {:timeout, 1_500}} = execute(context, script, timeout: 1_500)
+    assert System.monotonic_time(:millisecond) - start < 3_500
     assert_observation(context)
   end
 
@@ -268,8 +270,9 @@ defmodule CodexWrapper.ObservedExecutionTest do
     pidfile = Path.join(context.directory, "pids")
     script = ~s(sleep 30 &\nprintf '%s %s' "$$" "$!" > "$PIDS"\n) <> emit(started()) <> "wait\n"
 
-    assert {:error, {:timeout, 200}} =
-             execute(context, script, timeout: 200, env: [{"PIDS", pidfile}])
+    # The script must write its pids before the deadline (claude_wrapper_ex#375).
+    assert {:error, {:timeout, 1_500}} =
+             execute(context, script, timeout: 1_500, env: [{"PIDS", pidfile}])
 
     assert_observation(context)
     assert_dead_pids(pidfile)
