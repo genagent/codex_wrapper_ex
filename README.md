@@ -1357,12 +1357,13 @@ streams.
 | `:worktree` | `boolean()` | Run in a new codex-managed git worktree; not with `:ephemeral`; codex-cli 0.157.1+ (first session turn only) |
 | `:thread_source` | `String.t()` | Source classification for a new thread; codex-cli 0.157.1+ (first session turn only) |
 | `:cyber_access_program` | atom | `:standard`, `:daybreak_blue` or `:daybreak_red`; OpenAI provider only; codex-cli 0.162.0+ |
+| `:extra_args` | `[String.t()]` | Raw argv elements after the generated options, before the prompt (Exec and resumed turns); `"--"` is rejected |
 
 `CodexWrapper.exec/2`, `exec_json/2`, `stream/2`, `review/1` and
 `CodexWrapper.Session` raise `ArgumentError` on an option not listed for
 them, and on a value of the wrong type. `review/1` takes the review target
 options listed in its docs plus every option in this table except
-`:image`, `:worktree` and `:cyber_access_program`.
+`:image`, `:worktree`, `:cyber_access_program` and `:extra_args`.
 
 ## Modules
 

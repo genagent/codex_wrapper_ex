@@ -376,4 +376,67 @@ defmodule CodexWrapper.ExecResumeTest do
       refute "--dangerously-bypass-hook-trust" in args
     end
   end
+
+  describe "extra_args/2" do
+    test "follow the generated options and precede the session id and prompt" do
+      for {mode, prompt} <- [stdin: "-", argv: "prompt"] do
+        args =
+          ExecResume.new()
+          |> ExecResume.session_id("thread-1")
+          |> ExecResume.prompt("prompt")
+          |> ExecResume.prompt_input(mode)
+          |> ExecResume.extra_args(["--native"])
+          |> ExecResume.model("gpt-5")
+          |> ExecResume.extra_args(["value with spaces", ""])
+          |> ExecResume.extra_args(["literal $HOME; echo nope"])
+          |> ExecResume.json()
+          |> ExecResume.args()
+
+        assert args == [
+                 "exec",
+                 "resume",
+                 "--model",
+                 "gpt-5",
+                 "--json",
+                 "--native",
+                 "value with spaces",
+                 "",
+                 "literal $HOME; echo nope",
+                 "--",
+                 "thread-1",
+                 prompt
+               ]
+      end
+    end
+
+    test "come after --output-last-message, the last generated option" do
+      args =
+        ExecResume.new()
+        |> ExecResume.session_id("t")
+        |> ExecResume.output_last_message("/out.txt")
+        |> ExecResume.extra_args(["--native"])
+        |> ExecResume.args()
+
+      assert Enum.take(args, -4) == ["/out.txt", "--native", "--", "t"]
+    end
+
+    test "end the argv when there are no positionals" do
+      args = ExecResume.new() |> ExecResume.last() |> ExecResume.extra_args(["--native", "value"])
+      assert ExecResume.args(args) == ["exec", "resume", "--last", "--native", "value"]
+    end
+
+    test "reject anything but a list of strings, and a -- element" do
+      assert_raise ArgumentError, ~r/list of strings/, fn ->
+        ExecResume.extra_args(ExecResume.new(), "--native")
+      end
+
+      assert_raise ArgumentError, ~r/must not contain "--"/, fn ->
+        ExecResume.extra_args(ExecResume.new(), ["--"])
+      end
+
+      assert_raise ArgumentError, ~r/must not contain "--"/, fn ->
+        ExecResume.args(%{ExecResume.new() | extra_args: ["--"]})
+      end
+    end
+  end
 end
