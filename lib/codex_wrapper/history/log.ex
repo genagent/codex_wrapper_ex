@@ -342,11 +342,11 @@ defmodule CodexWrapper.History.Log do
 
     case :binary.match(buf, "\n", scope: {scanned, window - scanned}) do
       {at, 1} ->
-        <<bytes::binary-size(at + 1), rest::binary>> = buf
+        {bytes, rest} = :erlang.split_binary(buf, at + 1)
         {bytes, true, %{state | buf: rest}}
 
       :nomatch when window < byte_size(buf) or window == limit ->
-        <<bytes::binary-size(window), rest::binary>> = buf
+        {bytes, rest} = :erlang.split_binary(buf, window)
         {bytes, false, %{state | buf: rest}}
 
       :nomatch ->
