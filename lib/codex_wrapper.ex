@@ -157,6 +157,8 @@ defmodule CodexWrapper do
       with `:ephemeral`
     * `:thread_source` - Source classification for a new thread
     * `:cyber_access_program` - `:standard`, `:daybreak_blue` or `:daybreak_red`
+    * `:extra_args` - Raw argv elements appended after the generated options,
+      before the prompt; a list of strings, see `CodexWrapper.Exec.extra_args/2`
 
   An unknown option, or a value of the wrong type, raises `ArgumentError`.
   A nonzero exit returns `{:ok, %Result{success: false}}`.

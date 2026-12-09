@@ -558,4 +558,72 @@ defmodule CodexWrapper.ExecTest do
       assert_raise ArgumentError, fn -> Exec.execute(exec, config) end
     end
   end
+
+  describe "extra_args/2" do
+    test "follow the generated options and precede the prompt separator" do
+      for {mode, prompt} <- [stdin: "-", argv: "prompt"] do
+        args =
+          Exec.new("prompt")
+          |> Exec.prompt_input(mode)
+          |> Exec.extra_args(["--native"])
+          |> Exec.model("gpt-5")
+          |> Exec.extra_args(["value with spaces", "", "--json"])
+          |> Exec.extra_args(["literal $HOME; echo nope"])
+          |> Exec.json()
+          |> Exec.args()
+
+        assert args == [
+                 "exec",
+                 "--model",
+                 "gpt-5",
+                 "--json",
+                 "--native",
+                 "value with spaces",
+                 "",
+                 "--json",
+                 "literal $HOME; echo nope",
+                 "--",
+                 prompt
+               ]
+      end
+    end
+
+    test "come after --output-last-message, the last generated option" do
+      args =
+        Exec.new("p")
+        |> Exec.output_last_message("/out.txt")
+        |> Exec.extra_args(["--native"])
+        |> Exec.args()
+
+      assert Enum.take(args, -5) == ["--output-last-message", "/out.txt", "--native", "--", "-"]
+    end
+
+    test "an empty list adds nothing" do
+      assert Exec.new("p") |> Exec.extra_args([]) |> Exec.args() == ["exec", "--", "-"]
+    end
+
+    test "reject anything but a list of strings" do
+      for bad <- ["--native", ["--native", :atom], [~c"x"], nil] do
+        assert_raise ArgumentError, ~r/extra_args must be a list of strings/, fn ->
+          Exec.extra_args(Exec.new("p"), bad)
+        end
+      end
+    end
+
+    test "reject a -- element" do
+      assert_raise ArgumentError, ~r/must not contain "--"/, fn ->
+        Exec.extra_args(Exec.new("p"), ["--native", "--"])
+      end
+    end
+
+    test "a struct built without extra_args/2 is checked when argv is built" do
+      assert_raise ArgumentError, ~r/must not contain "--"/, fn ->
+        Exec.args(%{Exec.new("p") | extra_args: ["--"]})
+      end
+
+      assert_raise ArgumentError, ~r/list of strings/, fn ->
+        Exec.args(%{Exec.new("p") | extra_args: [1]})
+      end
+    end
+  end
 end
