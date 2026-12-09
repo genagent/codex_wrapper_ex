@@ -36,7 +36,8 @@ defmodule CodexWrapper.OptionsTest do
     {[approve_for_me: true], ["--approve-for-me"]},
     {[worktree: true], ["--worktree"]},
     {[thread_source: "nightly"], ["--thread-source", "nightly"]},
-    {[cyber_access_program: :daybreak_blue], ["--cyber-access-program", "daybreak_blue"]}
+    {[cyber_access_program: :daybreak_blue], ["--cyber-access-program", "daybreak_blue"]},
+    {[extra_args: ["--native", "v"]], ["--native", "v", "--"]}
   ]
 
   test "prompt_input routes through every keyword builder" do
@@ -101,6 +102,14 @@ defmodule CodexWrapper.OptionsTest do
 
       assert_raise ArgumentError, ~r/:image expects a string/, fn ->
         Options.exec("hi", image: [:a])
+      end
+
+      assert_raise ArgumentError, ~r/extra_args must be a list of strings/, fn ->
+        Options.exec("hi", extra_args: "--native")
+      end
+
+      assert_raise ArgumentError, ~r/must not contain "--"/, fn ->
+        Options.exec("hi", extra_args: ["--"])
       end
     end
 
@@ -181,6 +190,15 @@ defmodule CodexWrapper.OptionsTest do
       assert Enum.take(args, -3) == ["--", "thread-A", "-"]
     end
 
+    test "maps :extra_args before the session id and prompt" do
+      args = ExecResume.args(Options.exec_resume("thread-A", "next", extra_args: ["--native"]))
+      assert Enum.take(args, -4) == ["--native", "--", "thread-A", "-"]
+
+      assert_raise ArgumentError, ~r/list of strings/, fn ->
+        Options.exec_resume("thread-A", "next", extra_args: "--native")
+      end
+    end
+
     test "raises on a first-turn-only option" do
       for key <- Options.first_turn_only() do
         assert_raise ArgumentError, ~r/first turn of a session only/, fn ->
@@ -215,6 +233,30 @@ defmodule CodexWrapper.OptionsTest do
         assert line =~ "[--strict-config]"
         assert line =~ "[--ignore-rules]"
       end
+    end
+
+    test "pass :extra_args through exec/2, exec_json/2 and stream/2", ctx do
+      opts = ctx.config ++ [model: "m1", extra_args: ["--native", "a b"]]
+
+      {:ok, _} = CodexWrapper.exec("hello", opts)
+      {:ok, _} = CodexWrapper.exec_json("hello", opts)
+      _ = "hello" |> CodexWrapper.stream(opts) |> Enum.to_list()
+
+      lines = read_log(ctx.log)
+      assert length(lines) == 3
+
+      for line <- lines do
+        assert line =~ "[--model] [m1]"
+        assert line =~ ~r/\[--native\] \[a b\] \[--\] \[-\] $/
+      end
+    end
+
+    test "review/1 rejects :extra_args", %{log: log, config: config} do
+      assert_raise ArgumentError, ~r/unknown option :extra_args/, fn ->
+        CodexWrapper.review(config ++ [uncommitted: true, extra_args: ["--native"]])
+      end
+
+      refute File.exists?(log)
     end
 
     test "raise before spawning on an unknown option", %{log: log, config: config} do
@@ -258,6 +300,19 @@ defmodule CodexWrapper.OptionsTest do
       assert turn2 =~ "[--ignore-rules]"
       assert turn2 =~ "[--model] [m1]"
       assert turn2 =~ "[--] [thread-A] [-]"
+    end
+
+    test ":extra_args reach every turn; a per-call value replaces the session value", ctx do
+      session = Session.new(ctx.config, extra_args: ["--native"])
+      {:ok, session, _} = Session.send(session, "first")
+      {:ok, session, _} = Session.send(session, "second")
+      {:ok, _session, _} = Session.send(session, "third", extra_args: ["--per-call"])
+
+      [turn1, turn2, turn3] = read_log(ctx.log)
+      assert turn1 =~ "[--native] [--] [-]"
+      assert turn2 =~ "[--native] [--] [thread-A] [-]"
+      assert turn3 =~ "[--per-call] [--] [thread-A] [-]"
+      refute turn3 =~ "[--native]"
     end
 
     test "an explicit sandbox wins over full_auto on resumed turns", ctx do

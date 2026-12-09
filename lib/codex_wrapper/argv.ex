@@ -9,6 +9,29 @@ defmodule CodexWrapper.Argv do
 
   @type size_error :: {:argument_list_too_long, map()}
 
+  # Raw caller argv for `extra_args/2` on `Exec` and `ExecResume`. Each
+  # element is one argv token. `"--"` is rejected because the builders add
+  # their own separator before the positionals, and an earlier one would
+  # turn the generated arguments after it into positionals.
+  @doc false
+  @spec check_extra_args!(term()) :: :ok
+  def check_extra_args!(args) when is_list(args) do
+    cond do
+      not Enum.all?(args, &is_binary/1) ->
+        raise ArgumentError, "extra_args must be a list of strings, got: #{inspect(args)}"
+
+      "--" in args ->
+        raise ArgumentError,
+              ~s(extra_args must not contain "--"; the positional separator is added by the builder)
+
+      true ->
+        :ok
+    end
+  end
+
+  def check_extra_args!(args),
+    do: raise(ArgumentError, "extra_args must be a list of strings, got: #{inspect(args)}")
+
   @spec validate(String.t(), [String.t()], keyword()) ::
           :ok | {:error, size_error() | {:invalid_argument, non_neg_integer()}}
   def validate(binary, args, opts) do

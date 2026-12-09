@@ -10,6 +10,7 @@
 ### Features
 
 * Add `CodexWrapper.ChildEnv.release_scrub/1` and `normalize/3` for building child environments from a supplied parent environment.
+* Add `Exec.extra_args/2` and `ExecResume.extra_args/2`, and an `:extra_args` keyword option, to append raw argv elements after the generated options and before the prompt (Rust parity).
 
 ### Bug Fixes
 

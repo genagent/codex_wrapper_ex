@@ -21,6 +21,7 @@ defmodule CodexWrapper.Exec do
   @behaviour CodexWrapper.Command
 
   alias CodexWrapper.{
+    Argv,
     Command,
     Config,
     ConfigFields,
@@ -79,6 +80,7 @@ defmodule CodexWrapper.Exec do
           worktree: boolean(),
           thread_source: String.t() | nil,
           cyber_access_program: cyber_access_program() | nil,
+          extra_args: [String.t()],
           connection: struct()
         }
 
@@ -119,6 +121,7 @@ defmodule CodexWrapper.Exec do
     ignore_user_config: false,
     ignore_rules: false,
     oss: false,
+    extra_args: [],
     connection: %Connection{}
   ]
 
@@ -381,6 +384,27 @@ defmodule CodexWrapper.Exec do
     do: %{e | disabled_features: e.disabled_features ++ [feature]}
 
   @doc """
+  Append raw `codex exec` arguments, the escape hatch for flags this
+  builder does not have yet.
+
+  `args` must be a list of strings; anything else raises `ArgumentError`.
+  Each element is one argv element, passed unchanged (no splitting or
+  quoting), and calls accumulate in order. The arguments follow every
+  generated option and come before the `--` separator and the prompt, so the prompt still travels on stdin or argv as `prompt_input/2`
+  selects. A `"--"` element raises `ArgumentError`, because it would turn
+  the arguments after it into positionals.
+
+  The wrapper does not check these arguments against the CLI: the caller
+  is responsible for their validity and for conflicts with generated
+  options, including options that change the output format.
+  """
+  @spec extra_args(t(), [String.t()]) :: t()
+  def extra_args(%__MODULE__{} = e, args) do
+    :ok = Argv.check_extra_args!(args)
+    %{e | extra_args: e.extra_args ++ args}
+  end
+
+  @doc """
   Connect to an existing app server (`--remote`), for example
   `"ws://host:port"` or `"unix://PATH"`.
 
@@ -594,6 +618,7 @@ defmodule CodexWrapper.Exec do
     |> add_opt("--color", format_color(e.color))
     |> add_bool("--json", e.json)
     |> add_opt("--output-last-message", e.output_last_message)
+    |> add_extra_args(e.extra_args)
     |> add_positionals([Command.prompt_arg(e)])
   end
 
@@ -615,6 +640,15 @@ defmodule CodexWrapper.Exec do
       [] -> args
       positionals -> args ++ ["--" | positionals]
     end
+  end
+
+  # Raw caller argv, last before the positional separator. Re-checked here
+  # so a struct built without extra_args/2 is held to the same shape.
+  defp add_extra_args(args, []), do: args
+
+  defp add_extra_args(args, extra) do
+    :ok = Argv.check_extra_args!(extra)
+    args ++ extra
   end
 
   defp add_opt(args, _flag, nil), do: args

@@ -115,6 +115,7 @@ defmodule CodexWrapper.Options do
   defp exec_opt({:config, v}, e), do: each(e, :config, v, &Exec.config/2)
   defp exec_opt({:enable, v}, e), do: each(e, :enable, v, &Exec.enable/2)
   defp exec_opt({:disable, v}, e), do: each(e, :disable, v, &Exec.disable/2)
+  defp exec_opt({:extra_args, v}, e), do: Exec.extra_args(e, v)
   defp exec_opt(other, _e), do: unknown!(other, "CodexWrapper.exec/2")
 
   # --- ExecResume ---
@@ -199,6 +200,7 @@ defmodule CodexWrapper.Options do
   defp exec_resume_opt({:config, v}, e), do: each(e, :config, v, &ExecResume.config/2)
   defp exec_resume_opt({:enable, v}, e), do: each(e, :enable, v, &ExecResume.enable/2)
   defp exec_resume_opt({:disable, v}, e), do: each(e, :disable, v, &ExecResume.disable/2)
+  defp exec_resume_opt({:extra_args, v}, e), do: ExecResume.extra_args(e, v)
 
   defp exec_resume_opt({key, _v}, _e) when key in @first_turn_only do
     raise ArgumentError,
