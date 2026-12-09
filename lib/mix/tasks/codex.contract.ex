@@ -52,10 +52,19 @@ defmodule Mix.Tasks.Codex.Contract do
 
   @enum_config_keys ~w(approval_policy web_search sandbox_mode model_reasoning_summary model_verbosity approvals_reviewer)
   @sentinel "__codex_wrapper_contract_probe__"
+  @token_env "CODEX_CONTRACT_TOKEN"
 
   # First codex-cli version each flag is known in, for flags newer than the
   # oldest pinned CLI (0.149.0). Checked against cached release binaries.
+  # `queue --resume` is verified in 0.167.0, and the other `{command, flag}`
+  # and `--trust` entries in 0.174.0; an earlier release may already have
+  # them. A `{command, flag}` key limits an entry to one top-level command,
+  # for a flag others had earlier.
   @introduced %{
+    {"queue", "--resume"} => {0, 167, 0},
+    {"exec", "--remote"} => {0, 174, 0},
+    {"exec", "--remote-auth-token-env"} => {0, 174, 0},
+    "--trust" => {0, 174, 0},
     "--worktree" => {0, 157, 1},
     "--thread-source" => {0, 157, 1},
     "--cyber-access-program" => {0, 162, 0}
@@ -99,10 +108,36 @@ defmodule Mix.Tasks.Codex.Contract do
     "plugin marketplace remove" => %{"--help" => "help", "--config" => "emitted as -c"}
   }
 
+  # Flags the builders retired, by subcommand, with the first CLI verified to
+  # reject them. Only an older CLI may list them without a builder; from that
+  # version on, one showing up in help again is reported.
+  @retired %{
+    "queue" =>
+      {{0, 167, 0}, ~w(--model --sandbox --local-provider --add-dir --oss --approve-for-me
+          --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust)}
+  }
+
   # Each entry: {label, argv the builder produces}. Built maximally so
   # every option this wrapper can emit shows up in the arg list. Options
   # codex rejects together get a second entry for the same subcommand.
+  # The builders accept only allowlisted token variable names, so list the
+  # probe's name while the commands are built.
   defp specs do
+    key = :remote_auth_token_envs
+    previous = Application.fetch_env(:codex_wrapper, key)
+    Application.put_env(:codex_wrapper, key, [@token_env])
+
+    try do
+      build_specs()
+    after
+      case previous do
+        {:ok, value} -> Application.put_env(:codex_wrapper, key, value)
+        :error -> Application.delete_env(:codex_wrapper, key)
+      end
+    end
+  end
+
+  defp build_specs do
     [
       {"exec", Exec.args(maximal_exec())},
       {"exec", Exec.args(maximal_exec_exclusive())},
@@ -110,27 +145,28 @@ defmodule Mix.Tasks.Codex.Contract do
       {"exec fork", ExecFork.args(maximal_exec_fork())},
       {"exec fork", ExecFork.args(maximal_exec_fork_exclusive())},
       {"exec review", Review.args(maximal_review())},
-      {"queue", Queue.args(maximal_queue())}
+      {"queue", Queue.args(maximal_queue())},
+      {"queue", Queue.args(maximal_queue_remote())}
     ] ++ plugin_specs()
   end
 
   defp maximal_queue do
     Queue.new("thread", "message",
-      remote: "ws://127.0.0.1:9",
-      remote_auth_token_env: "TOKEN",
-      model: "gpt-5",
       profile: "contract",
-      local_provider: "ollama",
       cd: "/tmp",
-      add_dir: "/tmp",
-      sandbox: :read_only,
-      oss: true,
-      approve_for_me: true,
+      resume: true,
       strict_config: true,
-      dangerously_bypass_approvals_and_sandbox: true,
-      dangerously_bypass_hook_trust: true,
       enable: "some-feature",
       disable: "other-feature"
+    )
+  end
+
+  # --cd excludes --remote.
+  defp maximal_queue_remote do
+    Queue.new("thread", "message",
+      remote: "ws://127.0.0.1:9",
+      remote_auth_token_env: @token_env,
+      resume: true
     )
   end
 
@@ -177,6 +213,9 @@ defmodule Mix.Tasks.Codex.Contract do
     |> Exec.dangerously_bypass_approvals_and_sandbox()
     |> Exec.thread_source("contract")
     |> Exec.cyber_access_program(:standard)
+    |> Exec.remote("ws://127.0.0.1:9")
+    |> Exec.remote_auth_token_env(@token_env)
+    |> Exec.trust()
     |> Exec.reasoning_effort("high")
     |> Exec.reasoning_summary(:concise)
     |> Exec.verbosity(:low)
@@ -224,6 +263,9 @@ defmodule Mix.Tasks.Codex.Contract do
     |> ExecResume.search()
     |> ExecResume.thread_source("contract")
     |> ExecResume.cyber_access_program(:standard)
+    |> ExecResume.remote("ws://127.0.0.1:9")
+    |> ExecResume.remote_auth_token_env(@token_env)
+    |> ExecResume.trust()
     |> ExecResume.reasoning_effort("high")
     |> ExecResume.reasoning_summary(:concise)
     |> ExecResume.verbosity(:low)
@@ -260,6 +302,9 @@ defmodule Mix.Tasks.Codex.Contract do
     |> ExecFork.search()
     |> ExecFork.thread_source("contract")
     |> ExecFork.cyber_access_program(:standard)
+    |> ExecFork.remote("ws://127.0.0.1:9")
+    |> ExecFork.remote_auth_token_env(@token_env)
+    |> ExecFork.trust()
     |> ExecFork.reasoning_effort("high")
     |> ExecFork.reasoning_summary(:concise)
     |> ExecFork.verbosity(:low)
@@ -305,6 +350,9 @@ defmodule Mix.Tasks.Codex.Contract do
     |> Review.approval_policy(:never)
     |> Review.search()
     |> Review.thread_source("contract")
+    |> Review.remote("ws://127.0.0.1:9")
+    |> Review.remote_auth_token_env(@token_env)
+    |> Review.trust()
     |> Review.reasoning_effort("high")
     |> Review.reasoning_summary(:concise)
     |> Review.verbosity(:low)
@@ -324,9 +372,11 @@ defmodule Mix.Tasks.Codex.Contract do
     Mix.shell().info(version(binary))
     Mix.shell().info("")
 
+    cli_version = parse_version(version(binary))
+
     findings =
-      check(binary, specs(), version: parse_version(version(binary))) ++
-        unbuilt(binary, specs()) ++ profile_probes(binary)
+      check(binary, specs(), version: cli_version) ++
+        unbuilt(binary, specs(), @unbuilt_allowlist, cli_version) ++ profile_probes(binary)
 
     if findings == [] do
       Mix.shell().info("No drift: every emitted flag is still accepted.")
@@ -356,9 +406,15 @@ defmodule Mix.Tasks.Codex.Contract do
 
   @doc false
   # Long flags each subcommand's help lists that none of `commands` emits
-  # for it and the allowlist does not cover.
-  @spec unbuilt(String.t(), [{String.t(), [String.t()]}], map()) :: [String.t()]
-  def unbuilt(binary, commands \\ specs(), allowlist \\ @unbuilt_allowlist) do
+  # for it and the allowlist does not cover. Retired flags are also covered
+  # when `version` predates their removal.
+  @spec unbuilt(
+          String.t(),
+          [{String.t(), [String.t()]}],
+          map(),
+          {non_neg_integer(), non_neg_integer(), non_neg_integer()} | nil
+        ) :: [String.t()]
+  def unbuilt(binary, commands \\ specs(), allowlist \\ @unbuilt_allowlist, version \\ nil) do
     commands
     |> Enum.group_by(fn {label, _argv} -> label end, fn {_label, argv} -> argv end)
     |> Enum.sort()
@@ -372,11 +428,12 @@ defmodule Mix.Tasks.Codex.Contract do
         |> MapSet.new()
 
       allowed = Map.get(allowlist, label, %{})
+      retired = retired_flags(label, version)
 
       binary
       |> help_flags(String.split(label))
       |> Enum.filter(&String.starts_with?(&1, "--"))
-      |> Enum.reject(&(MapSet.member?(emitted, &1) or Map.has_key?(allowed, &1)))
+      |> Enum.reject(&(MapSet.member?(emitted, &1) or Map.has_key?(allowed, &1) or &1 in retired))
       |> Enum.sort()
       |> Enum.map(&"#{label}: #{&1} is in `codex #{label} --help` but no builder emits it")
     end)
@@ -395,14 +452,27 @@ defmodule Mix.Tasks.Codex.Contract do
     end
   end
 
+  # Retired flags an installed CLI of `version` may still list. An unknown
+  # version excuses nothing.
+  defp retired_flags(_label, nil), do: []
+
+  defp retired_flags(label, version) do
+    case @retired[label] do
+      {removed, flags} when version < removed -> flags
+      _ -> []
+    end
+  end
+
   # A flag newer than the installed CLI is expected to be missing from its
   # help; the builder documents the version it needs.
-  defp introduced_after?(_flag, nil), do: false
+  defp introduced_after?(_label, _flag, nil), do: false
 
-  defp introduced_after?(flag, version) do
-    case Map.fetch(@introduced, flag) do
-      {:ok, introduced} -> version < introduced
-      :error -> false
+  defp introduced_after?(label, flag, version) do
+    command = label |> String.split() |> hd()
+
+    case @introduced[{command, flag}] || @introduced[flag] do
+      nil -> false
+      introduced -> version < introduced
     end
   end
 
@@ -429,7 +499,7 @@ defmodule Mix.Tasks.Codex.Contract do
 
     missing_flags =
       flags
-      |> Enum.reject(&(MapSet.member?(accepted, &1) or introduced_after?(&1, version)))
+      |> Enum.reject(&(MapSet.member?(accepted, &1) or introduced_after?(label, &1, version)))
       |> Enum.map(&"#{label}: #{&1} is not in `codex #{label} --help`")
 
     missing_exec_level =
@@ -441,7 +511,9 @@ defmodule Mix.Tasks.Codex.Contract do
           exec_accepted = help_flags(binary, ["exec"])
 
           flags
-          |> Enum.reject(&(MapSet.member?(exec_accepted, &1) or introduced_after?(&1, version)))
+          |> Enum.reject(
+            &(MapSet.member?(exec_accepted, &1) or introduced_after?(label, &1, version))
+          )
           |> Enum.map(&"#{label}: #{&1} (before the subcommand) is not in `codex exec --help`")
       end
 

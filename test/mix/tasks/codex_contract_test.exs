@@ -75,6 +75,18 @@ defmodule Mix.Tasks.Codex.ContractTest do
            ) == []
   end
 
+  test "retired queue flags are excused only on CLIs older than their removal" do
+    {binary, _calls} = fake_cli()
+    commands = [{"queue", ["queue", "--strict-config"]}]
+
+    assert Contract.unbuilt(binary, commands, %{}, {0, 164, 0}) == []
+
+    for version <- [{0, 167, 0}, {0, 174, 0}, nil] do
+      assert [finding] = Contract.unbuilt(binary, commands, %{}, version)
+      assert finding =~ "queue: --model"
+    end
+  end
+
   test "a flag newer than the installed CLI is not drift" do
     {binary, _calls} = fake_cli()
     argv = ["exec", "--model", "m", "--worktree"]

@@ -96,7 +96,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        codex: ["0.149.0", "0.164.0"]
+        codex: ["0.149.0", "0.164.0", "0.174.0"]
     steps:
       - uses: actions/checkout@v7
       - uses: erlef/setup-beam@v1

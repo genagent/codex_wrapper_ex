@@ -29,7 +29,9 @@ to point at it).
 
 ## Codex CLI compatibility
 
-Tested against codex-cli 0.149.0 and 0.164.0. Both are pinned in PR CI.
+Tested against codex-cli 0.149.0, 0.164.0 and 0.174.0. All are pinned in PR CI.
+The pins check help text and config keys, not runtime behavior, and skip
+flags newer than the pinned version.
 
 The Codex CLI moves quickly and has removed flags between releases, so a
 wrapper release is only known to match the version recorded here. Subcommands
@@ -439,6 +441,29 @@ in the resume and review help but rejects it there ("cannot resume an
 existing session; use `codex exec fork --worktree`", "not supported for
 code review").
 
+## Remote app server and project trust
+
+`Exec`, `ExecResume`, `ExecFork` and `Review` take `remote/2` (`--remote`),
+`remote_auth_token_env/2` and `trust/1`. Verified in codex-cli 0.174.0.
+
+```elixir
+Exec.new("Fix the tests")
+|> Exec.remote("wss://host:4500")
+|> Exec.remote_auth_token_env("CODEX_REMOTE_TOKEN")
+```
+
+`remote_auth_token_env/2`, like the `Queue` option of the same name, takes
+the name of an environment variable, never the token. The name goes into
+argv, so it must be listed first; the list is empty by default and any other
+value raises `ArgumentError` without echoing it:
+
+```elixir
+config :codex_wrapper, remote_auth_token_envs: ["CODEX_REMOTE_TOKEN"]
+```
+
+`trust/1` is persistent: it trusts the project for future chats
+too, including MCP commands outside the sandbox, even with `ephemeral/1`.
+
 ## Review builder
 
 ```elixir
@@ -809,8 +834,18 @@ message for an existing session, named by id or exact session name:
 ```
 
 Codex looks the thread up in its local thread store, or on the app server
-given with `remote: "ws://..."`. The message travels in argv, so it is
-visible in the process table.
+given with `remote: "ws://..."`. `resume: true` also tries to resume the
+thread (verified in codex-cli 0.167.0 and 0.174.0). The message travels in
+argv, so it is visible in the process table. `:cd` cannot be combined with
+`:remote`.
+
+**Breaking change:** `Queue` no longer accepts `:model`, `:sandbox`,
+`:local_provider`, `:add_dir`, `:oss`, `:approve_for_me`,
+`:dangerously_bypass_approvals_and_sandbox` or
+`:dangerously_bypass_hook_trust`. codex-cli 0.167.0 and 0.174.0 reject those
+flags on `codex queue`. The wrapper raises `ArgumentError` whatever CLI is
+installed, including an older one that accepted them. A boolean set to
+`false` is still accepted.
 
 ## Session lifecycle
 

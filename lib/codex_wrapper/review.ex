@@ -38,6 +38,7 @@ defmodule CodexWrapper.Review do
     Command,
     Config,
     ConfigFields,
+    Connection,
     ExecLevel,
     JsonLineEvent,
     Result,
@@ -360,6 +361,25 @@ defmodule CodexWrapper.Review do
   @spec thread_source(t(), String.t()) :: t()
   def thread_source(%__MODULE__{} = r, source) when is_binary(source),
     do: %{r | thread_source: source}
+
+  @doc "Connect to an existing app server (`--remote`). See `CodexWrapper.Exec.remote/2`."
+  @spec remote(t(), String.t()) :: t()
+  def remote(%__MODULE__{} = r, address) when is_binary(address),
+    do: put_in(r.exec_level.connection.remote, address)
+
+  @doc """
+  Name the environment variable holding the remote bearer token
+  (`--remote-auth-token-env`). See `CodexWrapper.Exec.remote_auth_token_env/2`.
+  """
+  @spec remote_auth_token_env(t(), String.t()) :: t()
+  def remote_auth_token_env(%__MODULE__{} = r, name) do
+    :ok = Connection.allowed_env!(name)
+    put_in(r.exec_level.connection.remote_auth_token_env, name)
+  end
+
+  @doc "Persistently trust this project (`--trust`). See `CodexWrapper.Exec.trust/1`."
+  @spec trust(t()) :: t()
+  def trust(%__MODULE__{} = r), do: put_in(r.exec_level.connection.trust, true)
 
   # --- Typed config fields (`-c`) ---
 
