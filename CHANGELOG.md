@@ -19,6 +19,21 @@
 
 * Port startup failures now return `{:error, {:spawn, reason}}` instead of raising. Streaming consumers receive a `CodexWrapper.StreamError` item.
 
+## [0.11.0](https://github.com/genagent/codex_wrapper_ex/compare/v0.10.0...v0.11.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* Commands.Queue raises ArgumentError for model, sandbox, local_provider, add_dir, oss, approve_for_me and both dangerous-bypass options (false is still accepted). remote_auth_token_env accepts only names listed in `config :codex_wrapper, remote_auth_token_envs: [...]` (empty by default), so a token can never reach argv.
+
+### Features
+
+* **exec:** extra_args on Exec and ExecResume ([#193](https://github.com/genagent/codex_wrapper_ex/issues/193)) ([0e13145](https://github.com/genagent/codex_wrapper_ex/commit/0e131450ef13570851e28044b6b38da1f58f4732)), closes [#191](https://github.com/genagent/codex_wrapper_ex/issues/191)
+* **history:** cwd filter, latest_session/3, resolve_session/2 ([#195](https://github.com/genagent/codex_wrapper_ex/issues/195)) ([f980ad6](https://github.com/genagent/codex_wrapper_ex/commit/f980ad67a820e63a35a5a7b472fe9d4ad2663286))
+* **history:** follow API (read_from, read_chunk, follow, Position) ([#189](https://github.com/genagent/codex_wrapper_ex/issues/189)) ([2cd0881](https://github.com/genagent/codex_wrapper_ex/commit/2cd088184a4efa42ca76ece3d047faadc7cb3edc))
+* streamed resume through the keyword API ([#194](https://github.com/genagent/codex_wrapper_ex/issues/194)) ([0d2a114](https://github.com/genagent/codex_wrapper_ex/commit/0d2a114e63b624bd2046f2295c4fb323065d4ba6)), closes [#192](https://github.com/genagent/codex_wrapper_ex/issues/192)
+* support codex-cli 0.174.0 queue, remote and trust flags ([#185](https://github.com/genagent/codex_wrapper_ex/issues/185)) ([97b3e92](https://github.com/genagent/codex_wrapper_ex/commit/97b3e92c163d5ef634d73994c1249bdab9554262))
+
 ## [0.10.0](https://github.com/genagent/codex_wrapper_ex/compare/v0.9.0...v0.10.0) (2026-11-10)
 
 
