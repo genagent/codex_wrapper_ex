@@ -148,7 +148,7 @@ defmodule Codexw.CLI.Sessions.Follow do
     ]
   end
 
-  defp printer(%{json: true}), do: &IO.puts(Jason.encode!(&1))
+  defp printer(%{json: true}), do: &IO.puts(Jason.encode!(Follow.to_map(&1)))
 
   defp printer(args) do
     fn line ->

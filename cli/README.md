@@ -23,7 +23,7 @@ mix test
 | `codexw last [REF] [-a]` | Final answer (default: latest session started in this directory) |
 | `codexw sessions list [--here] [--archived] [-n N] [--json]` | Recent rollouts with `session_meta.cwd` |
 | `codexw sessions show [REF] [-t] [--raw]` | Render a rollout (skips injected `<...>` context and developer messages) |
-| `codexw sessions follow [REF] [--until-turn-end] [--idle-timeout S] [--json]` | Tail a plain rollout as codex writes it |
+| `codexw sessions follow [REF] [--until-turn-end] [--idle-timeout S] [--json]` | Tail a rollout as codex writes it |
 | `codexw sessions path [REF]` | Rollout file path |
 | `codexw version` | `codex --version` |
 | `codexw completion SHELL` | bash / zsh / fish / powershell |
@@ -46,11 +46,11 @@ ok, `1` failed (turn failed, error event, not found), `2` usage error.
   covers new threads only, and `CodexWrapper.Options` is private, so
   `exec -r` builds `ExecResume` by hand. A `resume:` option on `stream/2` (or
   `stream_resume/3`) would fix that.
-- **Follow is reimplemented here** (`Codexw.Follow`: byte offset, partial
-  line held back, truncation noticed, `.zst` refused). The planned
-  `History` follow API (Rust parity: `read_from` / `Position` / `Lines`)
-  would replace it, and `record/1` would replace `Codexw.Render`'s payload
-  matching.
+- **Follow now uses the library.** `codexw sessions follow` is a thin
+  wrapper over `CodexWrapper.History.follow/2` (Rust parity: `read_from` /
+  `Position`), which handles partial lines, truncated or replaced logs,
+  and a rollout that codex compresses while it is followed. `record/1`
+  would still replace `Codexw.Render`'s payload matching.
 - **No cwd filter in `History`.** "Latest here" and `list --here` read
   each candidate's `session_meta` line (the Rust crate's `SessionQuery::cwd`
   does the same).

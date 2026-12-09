@@ -148,4 +148,28 @@ defmodule CodexwTest do
   test "version", %{} do
     assert run(["--codex-bin", @fake, "version"]).output =~ "0.174.0"
   end
+
+  describe "Follow" do
+    test "--json gives entries as written" do
+      assert Codexw.Follow.to_map(%{
+               timestamp: "t",
+               type: "event_msg",
+               payload: %{},
+               ordinal: nil
+             }) ==
+               %{"timestamp" => "t", "type" => "event_msg", "payload" => %{}}
+
+      assert Codexw.Follow.to_map(%{
+               timestamp: nil,
+               type: nil,
+               payload: %{"a" => 1},
+               ordinal: nil
+             }) ==
+               %{"a" => 1}
+    end
+
+    test "a missing rollout is a read error" do
+      assert {:error, {:read, :enoent}} = Codexw.Follow.run("/nonexistent/x.jsonl", [])
+    end
+  end
 end

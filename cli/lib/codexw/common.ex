@@ -33,7 +33,7 @@ defmodule Codexw.Common do
   def describe({:not_found, ref}), do: "no session matches '#{ref}'"
   def describe({:no_session, where}), do: "no sessions found for #{where}"
   def describe({:unsupported, :zstd}), do: "compressed rollout needs OTP 28 (:zstd)"
-  def describe(:compressed), do: "rollout is compressed; it is no longer being written"
+  def describe({:read, reason}), do: "cannot read rollout: #{:file.format_error(reason)}"
   def describe(:no_answer), do: "session has no agent answer"
   def describe(%{__exception__: true} = e), do: Exception.message(e)
   def describe(binary) when is_binary(binary), do: binary

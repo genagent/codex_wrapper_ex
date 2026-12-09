@@ -1,121 +1,59 @@
 defmodule Codexw.Follow do
   @moduledoc """
-  Tail a rollout by byte offset.
+  Follow a rollout with `CodexWrapper.History.follow/2`.
 
-  Stand-in for the planned `CodexWrapper.History` follow API (Rust
-  parity: `read_from` / `Position`). It only keeps an
-  offset; it notices truncation but not a same-length replacement.
+  The library does the tailing (saved position, partial lines, truncated
+  or replaced logs, a rollout codex compresses mid-follow). This module
+  only maps CLI options onto it.
   """
+
+  alias CodexWrapper.History
+  alias Codexw.Render
 
   @type opts :: [
           from_start: boolean(),
           interval_ms: pos_integer(),
           until_turn_end: boolean(),
           max_idle_ms: pos_integer() | nil,
-          on_record: (map() -> any())
+          on_record: (History.entry() -> any())
         ]
 
   @doc "Follow `path`. Returns `:ok` when a stop condition is met."
   @spec run(String.t(), opts()) :: :ok | {:error, term()}
   def run(path, opts) do
-    if String.ends_with?(path, ".zst"), do: {:error, :compressed}, else: start(path, opts)
-  end
-
-  defp start(path, opts) do
-    with {:ok, %File.Stat{size: size}} <- File.stat(path) do
-      offset = if opts[:from_start], do: 0, else: size
-      loop(path, offset, 0, opts)
-    end
-  end
-
-  defp loop(path, offset, idle_ms, opts) do
-    case read_new(path, offset) do
-      {:ok, records, next} ->
-        stop? = emit(records, opts)
-        idle_ms = if records == [], do: idle_ms, else: 0
-        continue(path, next, idle_ms, stop?, opts)
-
-      {:truncated, _size} ->
-        IO.puts(:stderr, "-- transcript truncated; reading from the start")
-        loop(path, 0, 0, opts)
-
-      {:error, _} = err ->
-        err
-    end
-  end
-
-  defp continue(_path, _offset, _idle, true, _opts), do: :ok
-
-  defp continue(path, offset, idle_ms, false, opts) do
-    interval = opts[:interval_ms] || 500
-    max_idle = opts[:max_idle_ms]
-
-    if max_idle && idle_ms >= max_idle do
-      :ok
-    else
-      Process.sleep(interval)
-      loop(path, offset, idle_ms + interval, opts)
-    end
-  end
-
-  defp emit(records, opts) do
     on_record = opts[:on_record] || fn _ -> :ok end
 
-    Enum.reduce(records, false, fn record, stop? ->
-      on_record.(record)
-      stop? or (opts[:until_turn_end] == true and turn_end?(record))
+    path
+    |> History.follow(
+      from: if(opts[:from_start], do: :start, else: :end),
+      interval: opts[:interval_ms] || 500,
+      idle_timeout: opts[:max_idle_ms] || :infinity,
+      on_reset: :emit,
+      until: if(opts[:until_turn_end], do: &turn_end?/1)
+    )
+    |> Enum.each(fn
+      {:reset, why} -> IO.puts(:stderr, "-- rollout #{why}; reading from the start")
+      entry -> on_record.(entry)
     end)
+  rescue
+    e in File.Error ->
+      {:error, {:read, e.reason}}
+
+    e in ArgumentError ->
+      if e.message =~ ":zstd",
+        do: {:error, {:unsupported, :zstd}},
+        else: reraise(e, __STACKTRACE__)
   end
 
-  @doc "Whether a decoded rollout line ends a turn."
-  @spec turn_end?(map()) :: boolean()
-  def turn_end?(line), do: line |> Codexw.Render.normalize() |> Codexw.Render.turn_end?()
+  @doc "Whether an entry ends a turn."
+  @spec turn_end?(History.entry() | map()) :: boolean()
+  def turn_end?(entry), do: entry |> Render.normalize() |> Render.turn_end?()
 
-  @doc """
-  Read complete lines appended after `offset`. A trailing partial line is
-  left for the next call. Malformed lines are skipped.
-  """
-  @spec read_new(String.t(), non_neg_integer()) ::
-          {:ok, [map()], non_neg_integer()}
-          | {:truncated, non_neg_integer()}
-          | {:error, term()}
-  def read_new(path, offset) do
-    with {:ok, %File.Stat{size: size}} <- File.stat(path) do
-      cond do
-        size < offset -> {:truncated, size}
-        size == offset -> {:ok, [], offset}
-        true -> read_range(path, offset, size - offset)
-      end
-    end
-  end
+  @doc "An entry as the line codex wrote, for `--json`."
+  @spec to_map(History.entry()) :: map()
+  def to_map(%{type: nil, payload: payload}), do: payload
 
-  defp read_range(path, offset, len) do
-    with {:ok, io} <- File.open(path, [:read, :binary, :raw]) do
-      try do
-        {:ok, data} = :file.pread(io, offset, len)
-        complete = complete_part(data)
-        {:ok, decode(complete), offset + byte_size(complete)}
-      after
-        File.close(io)
-      end
-    end
-  end
-
-  defp complete_part(data) do
-    case :binary.matches(data, "\n") do
-      [] -> ""
-      matches -> binary_part(data, 0, elem(List.last(matches), 0) + 1)
-    end
-  end
-
-  defp decode(data) do
-    data
-    |> String.split("\n", trim: true)
-    |> Enum.flat_map(fn line ->
-      case Jason.decode(line) do
-        {:ok, %{} = map} -> [map]
-        _ -> []
-      end
-    end)
+  def to_map(entry) do
+    for {k, v} <- entry, v != nil, into: %{}, do: {Atom.to_string(k), v}
   end
 end
