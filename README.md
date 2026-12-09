@@ -948,6 +948,26 @@ and it returns `{:error, :not_found}` when nothing matches.
 They return `{:error, :no_session}` if no turn has run yet, since the
 session id only exists once the CLI has created it.
 
+Typed records and line-by-line reading:
+
+```elixir
+alias CodexWrapper.History.{Entry, Line}
+
+# What an entry means: {:prompt, %{text: ...}}, {:tool_call, %{name: ...}}, ...
+Enum.map(log.entries, &Entry.record/1)
+
+# Each line as written with its offset, from 64 KiB before the end,
+# cutting lines longer than 1 MiB
+path
+|> History.lines(from: {:before_end, 65_536}, max_line_bytes: 1_048_576)
+|> Enum.map(&Line.entry/1)
+```
+
+`Entry.record/1` returns `nil` for entries it does not type; the payload
+stays available as written. `lines/2` counts offsets without compression,
+gives lines that are not JSON too, and leaves a line codex has not finished
+writing for a later call.
+
 ## Applying diffs
 
 ```elixir
