@@ -22,12 +22,14 @@ defmodule CodexWrapper.History.Follow do
       cond do
         Log.size(log) < from.offset -> {:ok, :truncated}
         Position.fingerprint(log, from.offset) != from.fingerprint -> {:ok, :replaced}
-        true -> {:ok, continue(log, from, max_bytes)}
+        true -> {:ok, continue(log, from, max_bytes, path)}
       end
     end)
+  rescue
+    error in File.Error -> {:error, {:read, error.reason}}
   end
 
-  defp continue(log, from, max_bytes) do
+  defp continue(log, from, max_bytes, path) do
     # The byte before the offset is the newline ending an entry, or else
     # the position is inside one and the rest of it is skipped.
     inside? = from.offset > 0 and Log.pread(log, from.offset - 1, 1) != "\n"
@@ -41,7 +43,7 @@ defmodule CodexWrapper.History.Follow do
     }
 
     %{offset: offset, acc: acc} =
-      log |> Log.lines(from.offset) |> Enum.reduce_while(state, &step/2)
+      log |> Log.lines(from.offset, path) |> Enum.reduce_while(state, &step/2)
 
     {:appended, Enum.reverse(acc), Position.at(log, offset)}
   end

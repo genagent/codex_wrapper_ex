@@ -123,19 +123,21 @@ defmodule CodexWrapper.History.Log do
   Lines from `offset` on, each with its line end when it has one. The
   stream must be consumed before another read of a plain log.
   """
-  @spec lines(t(), non_neg_integer()) :: Enumerable.t()
-  def lines({:plain, io}, offset) do
+  @spec lines(t(), non_neg_integer(), Path.t()) :: Enumerable.t()
+  def lines({:plain, io} = log, offset, path) do
     {:ok, _} = :file.position(io, offset)
 
-    Stream.unfold(:go, fn :go ->
-      case :file.read_line(io) do
-        {:ok, line} -> {line, :go}
-        _ -> nil
+    # :file.read_line/1 folds CRLF to LF. Use the same raw bytes as
+    # History.lines/2 so a saved position still addresses the file on disk.
+    Stream.unfold(%{source: log, buf: "", path: path}, fn state ->
+      case take(state, :infinity) do
+        {"", _, _} -> nil
+        {line, _, next} -> {line, next}
       end
     end)
   end
 
-  def lines({:binary, bin}, offset) do
+  def lines({:binary, bin}, offset, _path) do
     Stream.unfold(offset, fn
       at when at >= byte_size(bin) ->
         nil
