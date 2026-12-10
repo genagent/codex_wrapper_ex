@@ -35,8 +35,8 @@ flags newer than the pinned version.
 
 The Codex CLI moves quickly and has removed flags between releases, so a
 wrapper release is only known to match the version recorded here. Subcommands
-this wrapper does not cover -- including the experimental `app-server`,
-`remote-control`, `cloud`, and `exec-server` -- are reachable through
+this wrapper does not cover -- including `remote-control`, `cloud`, and
+`exec-server` -- are reachable through
 [`CodexWrapper.raw/1`](#raw-cli-escape-hatch):
 
 ```elixir
@@ -669,6 +669,40 @@ children = [
    name: :my_agent, config: config, exec_opts: [model: "o3"]}
 ]
 ```
+
+## DuplexSession (app-server)
+
+`CodexWrapper.DuplexSession` keeps one `codex app-server` process open
+across turns on one thread (JSON-RPC over stdio). Use it when the host needs
+to answer approvals at run time, steer or interrupt a running turn, or
+stream items as they arrive. `codex app-server` is experimental in the Codex
+CLI.
+
+```elixir
+on_approval = fn
+  :command_execution, %{"command" => "mix test"} -> :accept
+  _kind, _params -> :decline
+end
+
+{:ok, pid} =
+  CodexWrapper.DuplexSession.start_link(
+    config: config,
+    thread_params: %{"approvalPolicy" => "on-request"},
+    on_approval: on_approval
+  )
+
+:ok = CodexWrapper.DuplexSession.subscribe(pid)   # {:codex, event} messages
+{:ok, result} = CodexWrapper.DuplexSession.send(pid, "Run the tests")
+result.final_response
+
+{:ok, turn_id} = CodexWrapper.DuplexSession.start_turn(pid, "Refactor the parser")
+{:ok, ^turn_id} = CodexWrapper.DuplexSession.steer(pid, "Keep the public API")
+:ok = CodexWrapper.DuplexSession.interrupt(pid)
+```
+
+Pass `thread_id:` to resume a thread. Approvals can also be deferred
+(`:defer`) and answered with `respond_to_approval/3`. Tests can use
+`CodexWrapper.DuplexSession.Adapter.Test` instead of the CLI.
 
 ## MCP server management
 
@@ -1416,6 +1450,7 @@ options listed in its docs plus every option in this table except
 | `CodexWrapper.JsonLineEvent` | NDJSON streaming event parser |
 | `CodexWrapper.Session` | Multi-turn session management |
 | `CodexWrapper.SessionServer` | GenServer wrapper for sessions |
+| `CodexWrapper.DuplexSession` | Long-lived `codex app-server` session: approvals, steer, interrupt |
 | `CodexWrapper.Retry` | Exponential backoff retry |
 | `CodexWrapper.IEx` | Interactive REPL helpers |
 | `CodexWrapper.Telemetry` | `:telemetry` span wrappers for exec paths |

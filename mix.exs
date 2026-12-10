@@ -58,6 +58,13 @@ defmodule CodexWrapperEx.MixProject do
           CodexWrapper.SessionServer,
           CodexWrapper.IEx
         ],
+        "App server": [
+          CodexWrapper.DuplexSession,
+          CodexWrapper.DuplexSession.TurnResult,
+          CodexWrapper.DuplexSession.Adapter,
+          CodexWrapper.DuplexSession.Adapter.Port,
+          CodexWrapper.DuplexSession.Adapter.Test
+        ],
         "Config, results, support": [
           CodexWrapper.Config,
           CodexWrapper.History,

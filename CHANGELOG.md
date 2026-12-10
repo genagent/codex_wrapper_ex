@@ -9,6 +9,7 @@
 
 ### Features
 
+* Add `CodexWrapper.DuplexSession`, a long-lived `codex app-server` session (JSON-RPC over stdio) with approval callbacks, deferred server requests, `steer/3`, `interrupt/2`, subscriber events and thread resume, plus `DuplexSession.Adapter.Test` for tests without the CLI.
 * Add `CodexWrapper.ChildEnv.release_scrub/1` and `normalize/3` for building child environments from a supplied parent environment.
 * Add `CodexWrapper.History.read_from/2`, `read_chunk/3`, `follow/2`, `parse_line/1` and `CodexWrapper.History.Position` for following a running rollout, plain or `.jsonl.zst`.
 * Add `Exec.extra_args/2` and `ExecResume.extra_args/2`, and an `:extra_args` keyword option, to append raw argv elements after the generated options and before the prompt (Rust parity).
